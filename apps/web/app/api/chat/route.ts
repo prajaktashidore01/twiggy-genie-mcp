@@ -1,0 +1,64 @@
+// POST /api/chat: runs one Genie turn and streams its events to the browser as
+// newline-delimited JSON. The user's own token is used for every MCP call, so the
+// agent can only see and order for that user.
+import { llmFromEnv, openAiCompatible, runTurn, type AgentEvent, type ChatMessage } from "@twiggy/agent";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000").replace(/\/$/, "");
+const MCP_URL = process.env.MCP_URL || `${API_URL}/mcp`;
+
+export async function POST(request: Request) {
+  const token = /^Bearer\s+(.+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (!token) return Response.json({ error: "Sign in first." }, { status: 401 });
+
+  const body = (await request.json().catch(() => null)) as { history?: ChatMessage[]; message?: string } | null;
+  const message = body?.message?.trim();
+  if (!message) return Response.json({ error: "Type a message." }, { status: 400 });
+  if (message.length > 1000) return Response.json({ error: "That message is too long." }, { status: 400 });
+
+  let llm;
+  try {
+    llm = openAiCompatible(llmFromEnv());
+  } catch (error) {
+    return Response.json({ error: (error as Error).message }, { status: 500 });
+  }
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (event: AgentEvent | Record<string, unknown>) => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+      try {
+        const result = await runTurn({
+          history: Array.isArray(body?.history) ? body!.history : [],
+          userText: message,
+          token,
+          mcpUrl: MCP_URL,
+          llm,
+          onEvent: send,
+        });
+        send({ type: "done", history: result.history, usage: result.usage });
+      } catch (error) {
+        const text = (error as Error).message ?? "Something went wrong.";
+        // Full detail in the server log; the provider's own message in the chat, so problems
+        // like a wrong model name or an exhausted quota are visible. Keys never appear in either.
+        console.error("[chat] turn failed:", text);
+        const friendly = /LLM request failed/.test(text)
+          ? `The AI model returned an error. ${text.replace("LLM request failed", "Details").slice(0, 400)}`
+          : /UNAUTHORIZED|invalid_token|Profile request failed \(401\)/i.test(text)
+            ? "Your session has expired. Sign in again."
+            : /fetch failed|ECONNREFUSED/i.test(text)
+              ? "Can't reach the Twiggy server (NEXT_PUBLIC_API_URL). Is `npm run dev` running?"
+              : text;
+        send({ type: "error", message: friendly });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}

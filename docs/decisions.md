@@ -36,6 +36,31 @@ Plain SQL in one `schema.sql`, no ORM, so every query is readable. Production: P
 - **Search ranks by words matched** instead of requiring every word, and ignores words like "jain", "light" or "lunch" that the filters already cover. "paneer biryani" in Pune (which has no biryani) now returns paneer dishes to offer, not nothing.
 - **Name-based checks agree with the data.** Over all 3,000 dishes, the ingredient-word rules only add one thing the data lacks: "Fish Fry" gets a fish allergen.
 
+## 7. How Genie decides to ask versus act
+
+Genie asks exactly one question only when acting would mean guessing about something that matters:
+
+- **Nothing to search on:** "something nice", "order food". Any search would be a random pick, so it asks one question with 2 or 3 concrete options (cuisine, budget).
+- **Nothing to refer to:** "make it two" with an empty cart and no earlier dish. There is no "it".
+- **A choice with consequences:** switching restaurants clears the cart, so it asks before `replace_cart`.
+
+Everything else has a sensible default, so it acts: quantity 1, the profile's city, diet and allergies, best match by constraints, then rating, then speed. Asking about defaults would make ordering slower without making it safer.
+
+The one thing it never decides alone is placing the order. That isn't left to the prompt: `packages/agent/src/gate.ts` only lets `place_order` through when the user's latest message is an explicit yes after the preview (two yeses above ₹2,000). Underneath, the server still demands the preview's confirmation id. So there are two independent locks, one in the agent and one in the API, and either one alone stops an unconfirmed order.
+
+## 8. Why a hand-written agent loop
+
+The loop in `packages/agent/src/agent.ts` is about 150 lines: model, tool calls through MCP, gate, repeat. Writing it directly, instead of using a framework, keeps three things in our hands: the confirmation gate sits between the model and the tools, the same code runs in the web app and in the eval script, and any OpenAI-compatible model works by changing two settings.
+
+## 9. What broke with real models, and what changed
+
+Found on the first day with a real model (21 Dec):
+
+1. **404 on `gemini-2.5-flash`.** New Gemini keys can't use the 2.5 models. The default became `gemini-3.8-flash`, and the model is a setting.
+2. **400 "Function call is missing a thought_signature".** Gemini 3 signs each tool call and refuses the next request unless the signature comes back (`tool_calls[].extra_content.google.thought_signature`). The client now keeps it and sends it back, and uses Google's skip value when a different model takes over.
+3. **503 "high demand" for minutes at a time.** One provider isn't enough for a demo. Genie now retries once, tries other models, and after about 40 seconds switches to a backup provider (Groq).
+4. **429 rate limits after two or three orders.** Every step re-sent the whole history, and one search result was about 3,500 tokens. The model now gets slimmed results (top 5 restaurants, 3 dishes each, only the fields it needs: about 650 tokens), earlier turns' search results shrink to ids and names (about 170 tokens), and a 429 waits for the provider's Retry-After before retrying.
+
 ## Eval failures and fixes
 
 (Fill in as the eval script finds them.)

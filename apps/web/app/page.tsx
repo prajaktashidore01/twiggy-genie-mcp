@@ -1,0 +1,321 @@
+"use client";
+// Genie chat (M4): streaming replies, tool-call trace, live cart, preview ticket with a
+// yes button, and live order tracking pushed from the server (G3).
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AgentEvent, ChatMessage } from "@twiggy/agent";
+import { Prose } from "@/components/Prose";
+import { CartPanel, OrderPanel, type Cart, type Order } from "@/components/SidePanel";
+import { Ticket, type Preview } from "@/components/Ticket";
+import { Topbar } from "@/components/Topbar";
+import { Trace, type TraceRow } from "@/components/Trace";
+import { API_URL, api, getToken, setToken, type Profile } from "@/lib/api";
+
+interface UiMessage {
+  id: number;
+  role: "user" | "genie" | "status";
+  text: string;
+  trace: TraceRow[];
+  preview?: Preview;
+  error?: string;
+  done: boolean;
+}
+
+const SUGGESTIONS = [
+  "Something spicy under ₹300 that arrives in 30 minutes",
+  "A light Jain lunch",
+  "Chicken biryani for two",
+  "What's my order status?",
+];
+
+const STATUS_WORDS: Record<string, string> = {
+  ACCEPTED: "The restaurant accepted your order",
+  PREPARING: "Your food is being prepared",
+  OUT_FOR_DELIVERY: "Your order is out for delivery",
+  DELIVERED: "Delivered. Enjoy your meal!",
+  CANCELLED: "Your order was cancelled",
+};
+
+let nextId = 1;
+
+/** "Thinking… 12s": shows that Genie is still working while the model answers. */
+function Waiting() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <span className="typing">
+      Thinking…{seconds >= 3 ? ` ${seconds}s` : ""}
+      {seconds >= 15 ? " (the AI model is busy, Genie is retrying)" : ""}
+    </span>
+  );
+}
+
+export default function ChatPage() {
+  const router = useRouter();
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [messages, setMessages] = useState<UiMessage[]>([]);
+  const [history, setHistory] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [cart, setCart] = useState<Cart | null>(null);
+  const [cartFlash, setCartFlash] = useState(0);
+  const [order, setOrder] = useState<Order | null>(null);
+  // confirmation ids whose preview turned into an order (the ticket shows "Ordered")
+  const [placed, setPlaced] = useState<Set<string>>(new Set());
+  const lastConfirmation = useRef<string | null>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const orderRef = useRef<Order | null>(null);
+  orderRef.current = order;
+
+  // ---- load the session ----
+  useEffect(() => {
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+    api<{ user: Profile }>("/api/me")
+      .then(({ user }) => setProfile(user))
+      .catch(() => {
+        setToken(null);
+        router.replace("/login");
+      });
+    api<Cart>("/api/cart").then(setCart).catch(() => {});
+    api<{ orders: { order_id: string; status: string }[] }>("/api/orders")
+      .then(async ({ orders }) => {
+        const active = orders.find((o) => o.status !== "DELIVERED" && o.status !== "CANCELLED");
+        if (active) setOrder(await api<Order>(`/api/orders/${active.order_id}`));
+      })
+      .catch(() => {});
+  }, [router]);
+
+  // ---- live order tracking: the API pushes status changes (server-sent events) ----
+  useEffect(() => {
+    const token = getToken();
+    if (!token || !profile) return;
+    const source = new EventSource(`${API_URL}/api/orders/events?token=${encodeURIComponent(token)}`);
+    source.addEventListener("order", async (e) => {
+      const { order_id, status } = JSON.parse((e as MessageEvent).data);
+      if (orderRef.current?.order_id !== order_id && status !== "PLACED") return;
+      try {
+        setOrder(await api<Order>(`/api/orders/${order_id}`));
+      } catch {
+        /* next event will retry */
+      }
+      if (STATUS_WORDS[status]) {
+        setMessages((m) => [...m, { id: nextId++, role: "status", text: STATUS_WORDS[status], trace: [], done: true }]);
+      }
+    });
+    return () => source.close();
+  }, [profile]);
+
+  useEffect(() => {
+    threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages]);
+
+  const update = (id: number, change: (m: UiMessage) => UiMessage) =>
+    setMessages((all) => all.map((m) => (m.id === id ? change(m) : m)));
+
+  const send = useCallback(
+    async (text: string) => {
+      const message = text.trim();
+      if (!message || busy) return;
+      setBusy(true);
+      setInput("");
+      const userId = nextId++;
+      const genieId = nextId++;
+      setMessages((m) => [
+        ...m,
+        { id: userId, role: "user", text: message, trace: [], done: true },
+        { id: genieId, role: "genie", text: "", trace: [], done: false },
+      ]);
+
+      const handle = (event: AgentEvent | { type: "done"; history: ChatMessage[] } | { type: "error"; message: string }) => {
+        switch (event.type) {
+          case "text":
+            update(genieId, (m) => ({ ...m, text: m.text + event.delta }));
+            break;
+          case "tool_call":
+            update(genieId, (m) => ({ ...m, trace: [...m.trace, { id: event.id, name: event.name, args: event.args, state: "running" }] }));
+            break;
+          case "tool_result":
+            update(genieId, (m) => ({
+              ...m,
+              trace: m.trace.map((r) => (r.id === event.id ? { ...r, state: event.ok ? "ok" : "fail", summary: event.summary } : r)),
+            }));
+            break;
+          case "gate":
+            update(genieId, (m) => ({
+              ...m,
+              trace: m.trace.map((r) => (r.id === event.id ? { ...r, state: "held", summary: "waiting for your yes" } : r)),
+            }));
+            break;
+          case "cart":
+            setCart(event.cart as unknown as Cart);
+            setCartFlash((n) => n + 1);
+            break;
+          case "preview": {
+            const preview = event.preview as unknown as Preview;
+            lastConfirmation.current = preview.confirmation_id;
+            update(genieId, (m) => ({ ...m, preview }));
+            break;
+          }
+          case "order": {
+            const placed = event.order as unknown as Order & { status: string };
+            setOrder(placed);
+            if (placed.status === "PLACED") {
+              setCart((c) => (c ? { ...c, items: [], total: 0, restaurant: null, warnings: [] } : c));
+              const id = lastConfirmation.current;
+              if (id) setPlaced((s) => new Set(s).add(id));
+            }
+            break;
+          }
+          case "done":
+            setHistory(event.history);
+            break;
+          case "error":
+            update(genieId, (m) => ({ ...m, error: event.message }));
+            break;
+        }
+      };
+
+      try {
+        const response = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+          body: JSON.stringify({ history, message }),
+        });
+        if (!response.ok || !response.body) {
+          const data = await response.json().catch(() => ({}));
+          handle({ type: "error", message: data.error ?? `Genie couldn't answer (${response.status}).` });
+        } else {
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+            for (const line of lines) if (line.trim()) handle(JSON.parse(line));
+          }
+          if (buffer.trim()) handle(JSON.parse(buffer));
+        }
+      } catch {
+        handle({ type: "error", message: "The connection dropped. Check your internet and send the message again." });
+      } finally {
+        update(genieId, (m) => ({ ...m, done: true }));
+        setBusy(false);
+        inputRef.current?.focus();
+      }
+    },
+    [busy, history],
+  );
+
+  const clearCart = async () => {
+    try {
+      setCart(await api<Cart>("/api/cart", { method: "DELETE" }));
+    } catch {
+      /* the panel keeps showing the old cart */
+    }
+  };
+
+  // Only the newest preview's buttons are live; older ones are superseded.
+  const lastPreviewId = [...messages].reverse().find((m) => m.preview)?.id;
+
+  return (
+    <div className="shell">
+      <Topbar profile={profile} />
+      <div className="workspace">
+        <main className="chat">
+          <div className="thread" ref={threadRef}>
+            <div className="thread-inner">
+              {messages.length === 0 && (
+                <div className="welcome">
+                  <h1>What are you hungry for?</h1>
+                  <p>
+                    Tell Genie what you feel like, your budget and how soon you need it. Genie only shows food that fits your diet and
+                    allergies, and orders only after you say yes.
+                  </p>
+                  <div className="suggestions">
+                    {SUGGESTIONS.map((s) => (
+                      <button key={s} onClick={() => send(s)} disabled={busy || !profile}>
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {messages.map((m) =>
+                m.role === "user" ? (
+                  <div key={m.id} className="msg-user">
+                    {m.text}
+                  </div>
+                ) : m.role === "status" ? (
+                  <div key={m.id} className="status-line" role="status">
+                    {m.text}
+                  </div>
+                ) : (
+                  <div key={m.id} className="msg-genie">
+                    <span className="who">Genie</span>
+                    <Trace rows={m.trace} />
+                    {m.text ? <Prose text={m.text} /> : null}
+                    {!m.done && !m.text && <Waiting />}
+                    {m.preview && (
+                      <Ticket
+                        preview={m.preview}
+                        placed={placed.has(m.preview.confirmation_id)}
+                        busy={busy || m.id !== lastPreviewId}
+                        onConfirm={() => send("Yes, place the order.")}
+                        onChange={() => inputRef.current?.focus()}
+                      />
+                    )}
+                    {m.error && <p className="msg-error">{m.error}</p>}
+                  </div>
+                ),
+              )}
+            </div>
+          </div>
+          <div className="composer">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                send(input);
+              }}
+            >
+              <label htmlFor="message" className="sr-only">
+                Message Genie
+              </label>
+              <textarea
+                id="message"
+                ref={inputRef}
+                rows={1}
+                value={input}
+                placeholder="What would you like to eat?"
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    send(input);
+                  }
+                }}
+              />
+              <button className="btn btn-primary" type="submit" disabled={busy || !input.trim()}>
+                {busy ? "Working…" : "Send"}
+              </button>
+            </form>
+          </div>
+        </main>
+        <aside className="side">
+          <CartPanel cart={cart} flashKey={cartFlash} onClear={clearCart} />
+          <OrderPanel order={order} />
+        </aside>
+      </div>
+    </div>
+  );
+}

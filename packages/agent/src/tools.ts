@@ -1,0 +1,170 @@
+// Connects to the Twiggy MCP server as one user and turns its tools into LLM tool specs.
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { ToolSpec } from "./llm";
+
+// Keywords every provider understands. Gemini rejects $schema, additionalProperties,
+// exclusiveMinimum and friends, so everything else is dropped.
+const KEEP = new Set(["type", "description", "properties", "required", "items", "enum", "minimum", "maximum"]);
+
+export function cleanSchema(schema: unknown): Record<string, unknown> {
+  if (!schema || typeof schema !== "object") return {};
+  const source = schema as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (key === "exclusiveMinimum" && typeof value === "number" && source.minimum === undefined) out.minimum = value;
+    if (!KEEP.has(key)) continue;
+    if (key === "properties" && value && typeof value === "object") {
+      out.properties = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cleanSchema(v)]));
+    } else if (key === "items") {
+      out.items = cleanSchema(value);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+export interface McpTool {
+  name: string;
+  description?: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export function toToolSpecs(tools: McpTool[]): ToolSpec[] {
+  return tools.map((tool) => {
+    const parameters = cleanSchema(tool.inputSchema);
+    const hasParams = parameters.properties && Object.keys(parameters.properties as object).length > 0;
+    return {
+      type: "function",
+      function: {
+        name: tool.name,
+        description: tool.description ?? tool.name,
+        // Gemini refuses an object schema with no properties, so no-argument tools omit it.
+        ...(hasParams ? { parameters } : {}),
+      },
+    };
+  });
+}
+
+export interface ToolResult {
+  ok: boolean;
+  data: Record<string, unknown>;
+}
+
+export interface TwiggyTools {
+  specs: ToolSpec[];
+  call(name: string, args: Record<string, unknown>): Promise<ToolResult>;
+  close(): Promise<void>;
+}
+
+/** Opens an MCP session for the user that owns `token`. */
+export async function connectTwiggy(mcpUrl: string, token: string): Promise<TwiggyTools> {
+  const client = new Client({ name: "genie", version: "0.1.0" });
+  const transport = new StreamableHTTPClientTransport(new URL(mcpUrl), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  await client.connect(transport);
+  const { tools } = await client.listTools();
+  return {
+    specs: toToolSpecs(tools as McpTool[]),
+    async call(name, args) {
+      const result = await client.callTool({ name, arguments: args });
+      const text = (result.content as { type: string; text?: string }[] | undefined)?.find((c) => c.type === "text")?.text ?? "{}";
+      let data: Record<string, unknown>;
+      try {
+        data = (result.structuredContent as Record<string, unknown>) ?? JSON.parse(text);
+      } catch {
+        data = { text };
+      }
+      return { ok: !result.isError, data };
+    },
+    close: () => client.close(),
+  };
+}
+
+type Row = Record<string, unknown>;
+
+/** Drops empty values and the fields the model never needs. */
+function prune(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(prune);
+  if (!value || typeof value !== "object") return value;
+  const out: Row = {};
+  for (const [key, v] of Object.entries(value as Row)) {
+    if (v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0)) continue;
+    if (key === "allowed_for_you" && v === true) continue;
+    if (key === "planned_steps" || key === "version" || key === "history" || key === "your_profile") continue;
+    out[key] = prune(v);
+  }
+  return out;
+}
+
+/** The few dish fields the model needs to choose: what it is, cost, heat, diet, allergens, time. */
+function slimDish(d: Row): Row {
+  return prune({
+    dish_id: d.dish_id,
+    name: d.name,
+    price: d.price,
+    spice: d.spice_level,
+    type: d.food_type,
+    jain: d.jain_friendly === true ? true : undefined,
+    allergens: d.allergens,
+    eta: d.eta_minutes,
+    rating: d.rating,
+    not_allowed: d.not_allowed_because,
+  }) as Row;
+}
+
+export const SEARCH_RESTAURANTS_FOR_MODEL = 5;
+export const DISHES_PER_RESTAURANT_FOR_MODEL = 3;
+
+/**
+ * Shrinks a tool result before it goes back to the model. The full result still goes to the
+ * web app (cart panel, ticket); the model gets what it needs to decide, which keeps each
+ * request small enough for free-tier rate limits and cheaper in the evals.
+ */
+export function compactForModel(name: string, data: Row): unknown {
+  if (name === "search_restaurants" && Array.isArray(data.results)) {
+    const results = (data.results as Row[]).slice(0, SEARCH_RESTAURANTS_FOR_MODEL).map((r) =>
+      prune({
+        restaurant_id: r.restaurant_id,
+        name: r.name,
+        cuisines: r.cuisines,
+        rating: r.rating,
+        eta: r.eta_minutes,
+        closed: r.is_open === false ? true : undefined,
+        dishes: ((r.matching_dishes as Row[]) ?? []).slice(0, DISHES_PER_RESTAURANT_FOR_MODEL).map(slimDish),
+        more_dishes: Math.max(0, Number(r.matching_dish_count ?? 0) - DISHES_PER_RESTAURANT_FOR_MODEL) || undefined,
+      }),
+    );
+    return prune({
+      results,
+      more_restaurants: Math.max(0, Number(data.total ?? 0) - results.length) || undefined,
+      hidden_for_diet_or_allergies: data.hidden_for_your_diet_or_allergies,
+    });
+  }
+  if (name === "get_menu" && Array.isArray(data.dishes)) {
+    const r = (data.restaurant ?? {}) as Row;
+    return prune({
+      restaurant: prune({ restaurant_id: r.restaurant_id, name: r.name, rating: r.rating, eta: r.eta_minutes, open: r.is_open, closed_reason: r.closed_reason, about: r.about }),
+      dishes: (data.dishes as Row[]).map(slimDish),
+      hidden_for_diet_or_allergies: data.hidden_for_your_diet_or_allergies,
+    });
+  }
+  return prune(data);
+}
+
+/** What an old search or menu result becomes in later turns: just the ids and names seen. */
+export function summarizeOldResult(name: string, content: string): string {
+  if (name !== "search_restaurants" && name !== "get_menu") return content;
+  try {
+    const data = JSON.parse(content) as Row;
+    const restaurants = (data.results as Row[] | undefined) ?? (data.restaurant ? [{ ...(data.restaurant as Row), dishes: data.dishes }] : []);
+    const lines = restaurants.map(
+      (r) => `${r.name} (${r.restaurant_id}): ${((r.dishes as Row[]) ?? []).map((d) => `${d.name} ${d.dish_id} ₹${d.price}`).join(", ")}`,
+    );
+    return JSON.stringify({ earlier_result: `${name}, shortened`, seen: lines });
+  } catch {
+    return JSON.stringify({ earlier_result: `${name}, omitted` });
+  }
+}

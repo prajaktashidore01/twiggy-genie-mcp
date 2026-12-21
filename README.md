@@ -8,7 +8,8 @@ Three pieces:
 |---|---|---|
 | Twiggy Commerce API (restaurants, menus, carts, orders, order simulator) | `apps/api` | Done |
 | Twiggy MCP server (Streamable HTTP, per-user bearer auth, 8 tools) | `apps/api/src/mcp` at `/mcp` | Done |
-| Genie web agent (streaming chat, tool-call trace, live cart) | `apps/web` | In progress |
+| Genie agent (LLM loop, confirmation gate) | `packages/agent` | Done |
+| Genie web app (streaming chat, tool-call trace, live cart, live tracking) | `apps/web` | Done |
 | Evals (≥25 sample intents end to end) | `scripts/evals` | In progress |
 
 ## Quick start
@@ -19,7 +20,14 @@ cd twiggy-genie-mcp
 npm install
 npm run seed               # loads data/twiggy_genie_v1 (120 restaurants, 3,000 dishes)
 npm run dev                # API + MCP on http://localhost:4000
-npm test                   # 55 tests: guardrails, REST, MCP client, real dataset and intent traps
+npm test                   # 74 tests: agent gate and loop, guardrails, REST, MCP client, dataset traps
+```
+
+Genie (the web chat) in a second terminal:
+
+```bash
+cp apps/web/.env.example apps/web/.env.local   # then put your Gemini key in LLM_API_KEY
+npm run dev:web                                 # http://localhost:3000
 ```
 
 No database setup is needed locally: without `DATABASE_URL` the API uses PGlite (real Postgres running inside Node) in `apps/api/.data/`. In production it uses Postgres (Neon). Copy `apps/api/.env.example` to `apps/api/.env` to change settings.
@@ -104,6 +112,18 @@ Status follows PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVE
 ## ETA
 
 `ETA = prep time + travel time`. Prep time is the slowest dish in the cart. Travel is the haversine distance from the restaurant to the user × 1.2 (road factor) at 25 km/h, plus 5 minutes for pickup and drop-off. Users with only a city use the city centre. All of these are settings in `.env`.
+
+## Genie (the web agent)
+
+Genie is Twiggy's own chat app. It uses the same 8 MCP tools as Claude or Cursor, with the signed-in user's token, so every guardrail applies to it too.
+
+- **Streaming chat** with the replies appearing as they're written, and a **tool-call trace** under each reply: every call in plain words, expandable to its exact arguments.
+- **Live cart panel** that updates after every `add_to_cart`, and **live order tracking**: status changes are pushed from the API (server-sent events) into the chat and the side panel.
+- **Order preview ticket** with a "Yes, place order" button. Genie stops after `preview_order` and waits.
+- **Second confirmation gate, in the agent's code** (`packages/agent/src/gate.ts`): Genie may only send `place_order` when the user's latest message is an explicit yes given after the preview, with the preview's own confirmation id. Above ₹2,000 it needs two separate yeses. A model that tries to skip this gets `NEEDS_USER_YES` back and the trace shows the call as held. The server's confirmation id rule still applies underneath.
+- **Ask or act:** one clarifying question when there's nothing to search on ("something nice") or nothing to refer to ("make it two" with no cart). Otherwise it acts on sensible defaults.
+- **Try without an account:** the sign-in page can start a session with a demo profile (diet, allergies, city, budget).
+- **Model is a setting:** any OpenAI-compatible API with tool calling. Gemini (`gemini-3.8-flash`) by default, Groq or OpenRouter by changing `LLM_BASE_URL` and `LLM_MODEL`. When the model is busy (503), rate-limited (429) or slow, Genie retries once, tries `LLM_FALLBACK_MODELS`, and after about 40 seconds switches to a backup provider (`LLM_BACKUP_*`, for example Groq), so a busy Gemini doesn't stop an order.
 
 ## Data
 

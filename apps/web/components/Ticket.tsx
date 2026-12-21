@@ -1,0 +1,80 @@
+// The order preview as a kitchen order ticket, with the one decisive button.
+// "Yes, place order" sends an explicit yes into the chat; Genie then calls place_order.
+
+export interface PreviewLine {
+  dish_id: string;
+  name: string;
+  quantity: number;
+  line_total: number;
+}
+
+export interface Preview {
+  confirmation_id: string;
+  restaurant: { name: string };
+  items: PreviewLine[];
+  subtotal: number;
+  delivery_fee: number;
+  total: number;
+  eta_minutes: number;
+  deliver_to: string;
+  needs_acknowledgement: string[];
+  over_budget: boolean;
+  budget: number;
+}
+
+interface Props {
+  preview: Preview;
+  placed: boolean;
+  busy: boolean;
+  onConfirm(): void;
+  onChange(): void;
+}
+
+export function Ticket({ preview, placed, busy, onConfirm, onChange }: Props) {
+  const highValue = preview.needs_acknowledgement.includes("HIGH_VALUE");
+  return (
+    <section className={`ticket${placed ? " placed" : ""}`} aria-label="Order preview">
+      <h3>Your order</h3>
+      <p className="from">from {preview.restaurant.name}</p>
+      <table>
+        <tbody>
+          {preview.items.map((item) => (
+            <tr key={item.dish_id}>
+              <td className="qty">{item.quantity} ×</td>
+              <td>{item.name}</td>
+              <td className="amt">₹{item.line_total}</td>
+            </tr>
+          ))}
+          {preview.delivery_fee > 0 && (
+            <tr>
+              <td className="qty" />
+              <td>Delivery</td>
+              <td className="amt">₹{preview.delivery_fee}</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      <div className="total">
+        <span>Total</span>
+        <span>₹{preview.total}</span>
+      </div>
+      <p className="meta">
+        Arrives in about {preview.eta_minutes} min{preview.deliver_to ? `, to ${preview.deliver_to}` : ""}
+      </p>
+      {highValue && <p className="warn">This order is above ₹2,000, so Genie will ask you to confirm the amount a second time.</p>}
+      {preview.over_budget && <p className="warn">This is above your usual budget of ₹{preview.budget}.</p>}
+      {placed ? (
+        <span className="stamp">Ordered</span>
+      ) : (
+        <div className="actions">
+          <button className="btn btn-confirm" onClick={onConfirm} disabled={busy}>
+            Yes, place order
+          </button>
+          <button className="btn btn-quiet" onClick={onChange} disabled={busy}>
+            Change something
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
