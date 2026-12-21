@@ -9,8 +9,11 @@ function num(name: string, fallback: number): number {
 }
 
 const isProduction = process.env.NODE_ENV === "production";
-const jwtSecret = process.env.JWT_SECRET ?? (isProduction ? "" : "dev-only-secret-change-me");
-if (!jwtSecret) throw new Error("JWT_SECRET must be set in production");
+const DEV_SECRET = "dev-only-secret-change-me";
+const jwtSecret = process.env.JWT_SECRET ?? (isProduction ? "" : DEV_SECRET);
+// Tokens are signed with this secret: in production it must be set, and not the dev default.
+if (isProduction && (!jwtSecret || jwtSecret === DEV_SECRET)) throw new Error("JWT_SECRET must be set to a long random value in production");
+if (isProduction && jwtSecret.length < 32) console.warn("[security] JWT_SECRET is shorter than 32 characters; use a long random value.");
 
 export const config = {
   port: num("PORT", 4000),
@@ -24,6 +27,8 @@ export const config = {
   publicUrl: process.env.PUBLIC_URL ?? `http://localhost:${num("PORT", 4000)}`,
   // POST /api/eval/token creates users without a password. Keep it on for the judges' tests.
   evalTokenEnabled: (process.env.EVAL_TOKEN_ENABLED ?? "true") === "true",
+  // /mcp calls allowed per user per minute (a full order is about 6 to 10 calls).
+  mcpRateLimitPerMinute: num("MCP_RATE_LIMIT_PER_MINUTE", 240),
 
   // Business rules
   highValueRupees: num("HIGH_VALUE_RUPEES", 2000), // M5: ask again above this total

@@ -75,6 +75,15 @@ Found on the first day with a real model (21 Dec):
 3. **503 "high demand" for minutes at a time.** One provider isn't enough for a demo. Genie now retries once, tries other models, and after about 40 seconds switches to a backup provider (Groq).
 4. **429 rate limits after two or three orders.** Every step re-sent the whole history, and one search result was about 3,500 tokens. The model now gets slimmed results (top 5 restaurants, 3 dishes each, only the fields it needs: about 650 tokens), earlier turns' search results shrink to ids and names (about 170 tokens), and a 429 waits for the provider's Retry-After before retrying.
 
+## 10. Security choices
+
+- **Bearer tokens, scoped by user.** Every REST route and MCP tool runs as the user in the token, and every query filters by `user_id`, so user B can't see, track, cancel or place user A's order, cart or preview (tested over MCP in `mcp.test.ts`). Expired or wrongly signed tokens get 401.
+- **Passwords** are bcrypt hashes. **JWT_SECRET** must be set in production and can't be the dev default (the server refuses to start).
+- **Rate limits:** auth and test-token endpoints 30 per minute per IP; `/mcp` 240 calls per minute per user (a full order is 6 to 10 calls), so one busy client can't slow everyone else.
+- **CORS stays open on purpose.** Auth is a bearer header, not a cookie, so another website can't act as a user; and browser-based MCP clients such as MCP Inspector must be able to connect.
+- **`POST /api/eval/token` stays on** because the judges' tests need it. It only creates fresh, password-less users and can't reach existing accounts. `EVAL_TOKEN_ENABLED=false` turns it off after judging.
+- Small things: 100 kB JSON body limit, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` (the live-tracking stream carries its token in the URL), and API keys only in environment variables.
+
 ## Eval failures and fixes
 
 ### Run 1 (21 Dec, Groq gpt-oss-120b): 17 / 40

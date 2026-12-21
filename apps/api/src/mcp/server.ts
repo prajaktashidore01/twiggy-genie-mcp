@@ -4,6 +4,8 @@
 import type { Express, Request, Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { rateLimit } from "express-rate-limit";
+import { config } from "../config.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -346,7 +348,19 @@ export function mountMcp(app: Express, db: Db): void {
     },
   });
 
-  app.post("/mcp", auth, async (req: Request, res: Response) => {
+  // Per user (the token's user id), so one busy client can't slow the server for everyone.
+  const limiter = rateLimit({
+    windowMs: 60_000,
+    limit: config.mcpRateLimitPerMinute,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    keyGenerator: (req) => `user:${String(req.auth?.extra?.userId ?? "")}`,
+    handler: (_req, res) => {
+      res.status(429).json({ jsonrpc: "2.0", error: { code: -32000, message: "Too many requests for this user. Wait a minute and try again." }, id: null });
+    },
+  });
+
+  app.post("/mcp", auth, limiter, async (req: Request, res: Response) => {
     const userId = String(req.auth?.extra?.userId ?? "");
     // Stateless mode: a fresh server and transport per request, bound to this user.
     // Nothing is shared between users or requests except the database.

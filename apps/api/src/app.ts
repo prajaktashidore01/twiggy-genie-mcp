@@ -8,6 +8,8 @@ export function createApp(db: Db): Express {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1); // behind Render/Fly/Vercel proxies, for rate limiting by real IP
+  // CORS is open on purpose: auth is a bearer token (no cookies), so another site can't act
+  // as a user, and browser-based MCP clients such as MCP Inspector must be able to connect.
   app.use(
     cors({
       origin: true,
@@ -16,6 +18,13 @@ export function createApp(db: Db): Express {
       allowedHeaders: ["Content-Type", "Authorization", "Mcp-Session-Id", "Mcp-Protocol-Version", "Last-Event-ID"],
     }),
   );
+  app.use((_req, res, next) => {
+    // A JSON API: no sniffing, no framing, no referrers leaking token-bearing URLs.
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    next();
+  });
   app.use(express.json({ limit: "100kb" }));
 
   app.get("/", (_req, res) => {

@@ -4,6 +4,8 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import jwt from "jsonwebtoken";
+import { config } from "../src/config.js";
 import { startHarness, type Harness } from "./helpers.js";
 
 let h: Harness;
@@ -136,5 +138,57 @@ describe("MCP server (M3)", () => {
     const ok = await tool(client, "place_order", { confirmation_id: preview.data.confirmation_id, acknowledged: ["OVER_BUDGET"] });
     assert.equal(ok.isError, false);
     await client.close();
+  });
+});
+
+describe("per-user isolation over MCP", () => {
+  it("user B can't see, track, cancel or place user A's order, cart or preview", async () => {
+    const a = await connect(await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 }));
+    const b = await connect(await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 }));
+
+    await tool(a, "add_to_cart", { dish_id: "D104", quantity: 1 });
+    const previewA = await tool(a, "preview_order");
+    // B can't use A's confirmation id
+    const stolen = await tool(b, "place_order", { confirmation_id: previewA.data.confirmation_id });
+    assert.equal(stolen.isError, true);
+    assert.equal(stolen.data.error.code, "INVALID_CONFIRMATION");
+    // B's cart is B's own (empty), not A's
+    const cartB = await tool(b, "view_cart");
+    assert.equal(cartB.data.item_count ?? cartB.data.items?.length ?? 0, 0);
+
+    const placed = await tool(a, "place_order", { confirmation_id: previewA.data.confirmation_id });
+    assert.equal(placed.isError, false);
+    const orderId = placed.data.order_id;
+    for (const [name, args] of [["track_order", { order_id: orderId }], ["cancel_order", { order_id: orderId }]] as const) {
+      const res = await tool(b, name, args);
+      assert.equal(res.isError, true, name);
+      assert.equal(res.data.error.code, "ORDER_NOT_FOUND", name);
+    }
+    // A's order is untouched
+    assert.equal((await tool(a, "track_order", { order_id: orderId })).data.status !== "CANCELLED", true);
+    await a.close();
+    await b.close();
+  });
+
+  it("an expired or wrongly signed token gets 401, even for a real user", async () => {
+    const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const userId = (jwt.decode(token) as { sub: string }).sub;
+    const expired = jwt.sign({ exp: Math.floor(Date.now() / 1000) - 60 }, config.jwtSecret, { subject: userId });
+    const forged = jwt.sign({}, "not-the-server-secret", { subject: userId, expiresIn: "1h" });
+    for (const bad of [expired, forged]) {
+      const res = await fetch(`${h.url}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${bad}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+      assert.equal(res.status, 401);
+    }
+  });
+
+  it("sends basic security headers", async () => {
+    const res = await fetch(`${h.url}/api/health`);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res.headers.get("x-frame-options"), "DENY");
+    assert.equal(res.headers.get("referrer-policy"), "no-referrer");
   });
 });
