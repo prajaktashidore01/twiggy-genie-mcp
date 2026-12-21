@@ -50,7 +50,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
     });
   } catch {
-    throw new ApiError("NETWORK", "Can't reach the Twiggy server. It may be waking up: try again in a minute.", 0);
+    throw new ApiError("NETWORK", `Can't reach the Twiggy server at ${API_URL}. It may be waking up: try again in a minute.`, 0);
   }
   const data = await response.json().catch(() => null);
   if (!response.ok) {

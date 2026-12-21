@@ -2,6 +2,17 @@
 
 Order food from any AI assistant over MCP. Say *"something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian"* in Claude, Cursor or Twiggy's own chat, and the agent gets it right, safely.
 
+## Live
+
+| What | Link |
+|---|---|
+| Genie (web app) | https://twiggy-genie-pearl.vercel.app |
+| Commerce API | https://twiggy-genie-e0ua.onrender.com |
+| MCP endpoint | https://twiggy-genie-e0ua.onrender.com/mcp |
+| Test token | `POST https://twiggy-genie-e0ua.onrender.com/api/eval/token` (see below) |
+
+On Genie, "Start with this demo profile" signs you in without an account.
+
 Three pieces:
 
 | Piece | Where | Status |
@@ -37,7 +48,7 @@ No database setup is needed locally: without `DATABASE_URL` the API uses PGlite 
 `POST /api/eval/token` creates a fresh user with the given profile and returns a bearer token for the MCP server:
 
 ```bash
-curl -X POST http://localhost:4000/api/eval/token \
+curl -X POST https://twiggy-genie-e0ua.onrender.com/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 # -> {"token":"eyJ...","user_id":"..."}
@@ -55,7 +66,7 @@ Endpoint: `POST /mcp` (Streamable HTTP, stateless), header `Authorization: Beare
 npx @modelcontextprotocol/inspector
 ```
 
-Transport: Streamable HTTP, URL `http://localhost:4000/mcp`, add header `Authorization: Bearer <token>`.
+Transport: Streamable HTTP, URL `https://twiggy-genie-e0ua.onrender.com/mcp` (or `http://localhost:4000/mcp` locally), add header `Authorization: Bearer <token>`.
 
 **Claude Desktop** (`claude_desktop_config.json`), through the `mcp-remote` bridge:
 
@@ -64,7 +75,7 @@ Transport: Streamable HTTP, URL `http://localhost:4000/mcp`, add header `Authori
   "mcpServers": {
     "twiggy": {
       "command": "npx",
-      "args": ["mcp-remote", "http://localhost:4000/mcp", "--header", "Authorization: Bearer ${TWIGGY_TOKEN}"],
+      "args": ["mcp-remote", "https://twiggy-genie-e0ua.onrender.com/mcp", "--header", "Authorization: Bearer ${TWIGGY_TOKEN}"],
       "env": { "TWIGGY_TOKEN": "<token>" }
     }
   }
@@ -74,7 +85,7 @@ Transport: Streamable HTTP, URL `http://localhost:4000/mcp`, add header `Authori
 **Cursor** (`.cursor/mcp.json`):
 
 ```json
-{ "mcpServers": { "twiggy": { "url": "http://localhost:4000/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
+{ "mcpServers": { "twiggy": { "url": "https://twiggy-genie-e0ua.onrender.com/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
 ```
 
 ## Tools
@@ -124,6 +135,12 @@ Genie is Twiggy's own chat app. It uses the same 8 MCP tools as Claude or Cursor
 - **Ask or act:** one clarifying question when there's nothing to search on ("something nice") or nothing to refer to ("make it two" with no cart). Otherwise it acts on sensible defaults.
 - **Try without an account:** the sign-in page can start a session with a demo profile (diet, allergies, city, budget).
 - **Model is a setting:** any OpenAI-compatible API with tool calling. Gemini (`gemini-3.8-flash`) by default, Groq or OpenRouter by changing `LLM_BASE_URL` and `LLM_MODEL`. When the model is busy (503), rate-limited (429) or slow, Genie retries once, tries `LLM_FALLBACK_MODELS`, and after about 40 seconds switches to a backup provider (`LLM_BACKUP_*`, for example Groq), so a busy Gemini doesn't stop an order.
+
+## Deployment
+
+- **API + MCP server:** Render (free web service, Singapore), Postgres on Neon (Singapore). The API seeds the dataset by itself on first start against an empty database. Settings: `DATABASE_URL`, `JWT_SECRET`, `NODE_ENV=production`, `PUBLIC_URL`.
+- **Genie:** Vercel, root directory `apps/web`. `NEXT_PUBLIC_API_URL` must be a **Config** (not Secret) variable, because it is built into the browser code. The `LLM_*` keys are Secrets and stay on the server.
+- **Keep-awake:** `.github/workflows/keep-alive.yml` pings `/api/health` every 10 minutes, so nobody waits for a sleeping free-tier server.
 
 ## Data
 

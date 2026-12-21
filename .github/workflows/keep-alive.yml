@@ -1,0 +1,16 @@
+# Free Render services sleep after 15 minutes without traffic, and the first request then
+# takes about a minute. This pings the API every 10 minutes so judges, MCP clients and the
+# Genie web app always reach an awake server. (GitHub may delay scheduled runs a little.)
+name: Keep the API awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the API health check
+        run: curl --fail --silent --show-error --max-time 120 --retry 2 --retry-delay 10 https://twiggy-genie-e0ua.onrender.com/api/health
