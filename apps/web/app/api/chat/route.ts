@@ -33,8 +33,16 @@ export async function POST(request: Request) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (event: AgentEvent | Record<string, unknown>) => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+      const send = (event: AgentEvent | Record<string, unknown>) => {
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        } catch {
+          /* the browser went away (Stop): the turn is being cancelled */
+        }
+      };
       const deadline = AbortSignal.timeout(TURN_DEADLINE_MS);
+      // Ends when the deadline passes or the user presses Stop (the browser closes the request).
+      const signal = AbortSignal.any([deadline, request.signal]);
       try {
         const result = await runTurn({
           history: Array.isArray(body?.history) ? body!.history : [],
@@ -43,10 +51,11 @@ export async function POST(request: Request) {
           mcpUrl: MCP_URL,
           model,
           onEvent: send,
-          signal: deadline,
+          signal,
         });
         send({ type: "done", history: result.history, usage: result.usage });
       } catch (error) {
+        if (request.signal.aborted) return; // stopped by the user: nobody is listening
         const text = (error as Error).message ?? "Something went wrong.";
         // Full detail in the server log; the provider's own message in the chat, so problems
         // like a wrong model name or an exhausted quota are visible. Keys never appear in either.
@@ -64,7 +73,11 @@ export async function POST(request: Request) {
               : text;
         send({ type: "error", message: friendly });
       } finally {
-        controller.close();
+        try {
+          controller.close();
+        } catch {
+          /* already closed by the browser */
+        }
       }
     },
   });

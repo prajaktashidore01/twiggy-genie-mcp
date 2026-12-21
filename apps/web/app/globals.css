@@ -897,3 +897,22 @@ textarea {
 .prose tbody tr:nth-child(even) {
   background: var(--leaf-wash);
 }
+
+/* ---- Stop button ---- */
+.btn-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+}
+.btn-stop:hover {
+  background: var(--steel-light);
+}
+.msg-stopped {
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  font-style: italic;
+  margin: 0.25rem 0 0;
+}

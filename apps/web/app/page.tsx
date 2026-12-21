@@ -19,6 +19,8 @@ interface UiMessage {
   trace: TraceRow[];
   preview?: Preview;
   error?: string;
+  /** Stopped by the user before Genie finished. */
+  stopped?: boolean;
   done: boolean;
 }
 
@@ -123,6 +125,8 @@ export default function ChatPage() {
 
   // Voice (bonus): read the finished reply aloud after a spoken message.
   const speakRef = useRef<(text: string) => void>(() => {});
+  // The running turn, so the Stop button (or Esc) can end it.
+  const abortRef = useRef<AbortController | null>(null);
   const send = useCallback(
     async (text: string) => {
       const message = text.trim();
@@ -189,11 +193,14 @@ export default function ChatPage() {
         }
       };
 
+      const controller = new AbortController();
+      abortRef.current = controller;
       try {
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
           body: JSON.stringify({ history, message }),
+          signal: controller.signal,
         });
         if (!response.ok || !response.body) {
           const data = await response.json().catch(() => ({}));
@@ -213,8 +220,16 @@ export default function ChatPage() {
           if (buffer.trim()) handle(JSON.parse(buffer));
         }
       } catch {
-        handle({ type: "error", message: "The connection dropped. Check your internet and send the message again." });
+        if (controller.signal.aborted) {
+          // Stopped: put the message back so a typo can be fixed and sent again.
+          update(genieId, (m) => ({ ...m, stopped: true }));
+          setInput(message);
+          window.speechSynthesis?.cancel();
+        } else {
+          handle({ type: "error", message: "The connection dropped. Check your internet and send the message again." });
+        }
       } finally {
+        abortRef.current = null;
         update(genieId, (m) => ({ ...m, done: true }));
         setBusy(false);
         inputRef.current?.focus();
@@ -222,6 +237,18 @@ export default function ChatPage() {
     },
     [busy, history],
   );
+  const stop = useCallback(() => abortRef.current?.abort(), []);
+  // Esc stops Genie, like the Stop button.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && abortRef.current) {
+        e.preventDefault();
+        stop();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stop]);
   const voice = useVoice(send);
   speakRef.current = voice.speak;
 
@@ -284,6 +311,11 @@ export default function ChatPage() {
                       />
                     )}
                     {m.error && <p className="msg-error">{m.error}</p>}
+                    {m.stopped && (
+                      <p className="msg-stopped">
+                        Stopped. Your message is back in the box to edit. Nothing is ordered without your yes; anything already added stays in the cart.
+                      </p>
+                    )}
                   </div>
                 ),
               )}
@@ -316,9 +348,30 @@ export default function ChatPage() {
                 }}
               />
               <VoiceControls voice={voice} disabled={busy} />
-              <button className="btn btn-primary" type="submit" disabled={busy || !input.trim()}>
-                {busy ? "Working…" : "Send"}
-              </button>
+              {busy ? (
+                // Separate keys and preventDefault: the click that stops must never become a Send
+                // when this button turns back into the submit button.
+                <button
+                  key="stop"
+                  className="btn btn-stop"
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    stop();
+                  }}
+                  aria-label="Stop Genie (Esc)"
+                  title="Stop (Esc)"
+                >
+                  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                    <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" />
+                  </svg>
+                  Stop
+                </button>
+              ) : (
+                <button key="send" className="btn btn-primary" type="submit" disabled={!input.trim()}>
+                  Send
+                </button>
+              )}
             </form>
           </div>
         </main>
