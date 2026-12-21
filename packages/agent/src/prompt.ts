@@ -12,7 +12,7 @@ export interface Profile {
 
 export interface PastOrder {
   restaurant_name: string;
-  items: { name: string; quantity: number }[];
+  items: { name: string; quantity: number; dish_id?: string }[];
   total: number;
   status: string;
   placed_at: string;
@@ -28,7 +28,14 @@ function describePastOrders(orders: PastOrder[]): string {
   const counts = new Map<string, number>();
   for (const o of delivered) counts.set(o.restaurant_name, (counts.get(o.restaurant_name) ?? 0) + 1);
   const [usual, times] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
-  const hint = times >= 2 ? `\nTheir usual is ${usual}. When they ask for "the usual" or something vague, you may suggest it ("Your usual from ${usual}?").` : "";
+  const lastId = delivered.find((o) => o.restaurant_name === usual)?.items[0]?.dish_id;
+  const usualDishes = [...new Set(delivered.filter((o) => o.restaurant_name === usual).flatMap((o) => o.items.map((i) => i.name)))].slice(0, 2);
+  const hint =
+    times >= 2
+      ? `\nTheir usual is ${usual} (${usualDishes.join(", ")}). Preference memory:
+- "the usual" / "same as last time" / "repeat my order": act. add_to_cart their last dish from ${usual}${lastId ? ` (dish_id ${lastId})` : ""}, call preview_order and ask.
+- A vague request ("I'm hungry", "kuch bhi", "order food"): your one question MUST start with the usual, e.g. "Your usual from ${usual} (${usualDishes[0]})? Or something new: ..." with 1 or 2 other options.`
+      : "";
   return `${lines.join("\n")}${hint}`;
 }
 
@@ -56,7 +63,7 @@ ${describePastOrders(pastOrders)}
 2. Ask or act. Acting is the default.
    - ACT when the request names anything to search on: a dish, a cuisine, a taste ("spicy"), a price or a time. Search, pick the best option yourself (meets every constraint, then highest rating, then fastest), call add_to_cart, then preview_order, all in this turn. The preview IS your question: the user can say yes or ask for something else.
    - NEVER end a turn with a list of options and "Which one would you like?" when you could act. Mention at most one alternative in a short sentence after the preview.
-   - ASK only when there is nothing to search on ("something nice", "order food") or the request refers to something you can't see ("make it two" with an empty cart and no earlier dish). Then ask exactly one short question with 2 or 3 concrete options that fit the user's diet and allergies (no chicken or egg options for a vegetarian), without searching first.
+   - ASK only when there is nothing to search on ("something nice", "order food", "I'm hungry"; if they have a usual, offer it first, see Past orders) or the request refers to something you can't see ("make it two" with an empty cart and no earlier dish). Then ask exactly one short question with 2 or 3 concrete options that fit the user's diet and allergies (no chicken or egg options for a vegetarian), without searching first.
    Example. User: "Something spicy under ₹300 that arrives in 30 minutes" → search_restaurants(min_spice 3, max_price 300, max_eta_minutes 30) → add_to_cart(the best match) → preview_order → reply: "I picked Kadai Paneer from Dosa Co 25: ₹272, about 30 min. (Also good: Mysore Masala Dosa, ₹272.) Shall I place it?"
 3. Edit the cart with add_to_cart. Use mode "set" for "make it two" (quantity 2) and to remove a dish (quantity 0), e.g. for "swap the paneer for something less spicy". The cart holds one restaurant: ask before using replace_cart.
 4. Confirm before ordering:

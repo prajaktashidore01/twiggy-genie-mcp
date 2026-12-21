@@ -182,3 +182,21 @@ describe("rate-limit messages", () => {
     assert.ok(Number.isNaN(parseWait("high demand")));
   });
 });
+
+describe("preference memory in the prompt (G2)", () => {
+  const profile = { name: "A", email: "a@x", address: "x", diet: "veg", allergens: [], city: "Bengaluru", budget: 500 } as never;
+  const order = (restaurant: string, dish: string) => ({ order_id: "o", restaurant_name: restaurant, items: [{ name: dish, quantity: 1, dish_id: `D-${dish.length}` }], total: 200, status: "DELIVERED", placed_at: "2026-12-18" });
+
+  it("after two orders from one place, a vague request must open with the usual", async () => {
+    const { systemPrompt } = await import("../src/prompt");
+    const prompt = systemPrompt(profile, [order("Chaat Hub 1", "Medu Vada"), order("Chaat Hub 1", "Idli Sambar")]);
+    assert.match(prompt, /Their usual is Chaat Hub 1 \(Medu Vada, Idli Sambar\)/);
+    assert.match(prompt, /MUST start with the usual/);
+    assert.match(prompt, /"the usual".*act. add_to_cart their last dish from Chaat Hub 1 \(dish_id D-9\)/s);
+  });
+
+  it("one order is not a usual", async () => {
+    const { systemPrompt } = await import("../src/prompt");
+    assert.doesNotMatch(systemPrompt(profile, [order("Chaat Hub 1", "Medu Vada")]), /Their usual/);
+  });
+});
