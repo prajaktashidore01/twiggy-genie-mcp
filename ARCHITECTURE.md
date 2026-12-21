@@ -1,0 +1,172 @@
+# Architecture
+
+Twiggy Genie is three pieces that share one rulebook:
+
+1. **Twiggy Commerce API**: users, restaurants, menus, carts, orders (Express + Postgres).
+2. **Twiggy MCP server**: the same commerce actions as 8 typed tools at `/mcp`, so any MCP client (Claude Desktop, Cursor, Genie) can order food.
+3. **Genie**: a web chat agent (Next.js) that orders through the MCP server like any other client.
+
+Every safety rule (allergens, diet, closed restaurants, the confirmation id, injected text) lives in the **service layer** of the API. REST routes and MCP tools are thin wrappers around the same functions, so no client, however it's prompted, can skip a rule.
+
+```mermaid
+flowchart LR
+  subgraph Clients
+    B[Browser: Genie UI]
+    CD[Claude Desktop / Cursor / MCP Inspector]
+  end
+  subgraph Vercel
+    W[Next.js app<br/>/api/chat runs Genie]
+  end
+  subgraph Render
+    R[REST routes /api/*]
+    M[MCP server /mcp<br/>Streamable HTTP + bearer auth]
+    S[Service layer<br/>users, catalog, cart, orders]
+    D[Domain rules<br/>guardrails, injection, ETA, lifecycle]
+    T[Order simulator<br/>status ticker + SSE]
+  end
+  LLM[(LLM provider<br/>Gemini / Groq)]
+  PG[(Postgres on Neon)]
+
+  B -- login, profile, cart, live status --> R
+  B -- chat message --> W
+  W -- model calls --> LLM
+  W -- tool calls with the user's token --> M
+  CD -- tool calls with the user's token --> M
+  R --> S
+  M --> S
+  S --> D
+  S --> PG
+  T --> PG
+  T -- order events --> R
+```
+
+## Repository layout
+
+```
+apps/api            Commerce API + MCP server (Express 5)
+  src/domain        Pure rules, no database: guardrails, injection filter, ETA, hours, lifecycle
+  src/services      Everything that touches the database: users, catalog, cart, orders, events
+  src/http          REST routes
+  src/mcp           MCP tools (zod input and output schemas)
+  src/seed          Dataset loader (normalises field-name variants in the dataset)
+  src/db            schema.sql and the Db client (Postgres in production, PGlite in tests)
+apps/web            Genie UI (Next.js 16, React 19)
+packages/agent      Genie's agent loop, LLM client, confirmation gate, prompt
+packages/evals      M6 eval runner: runs dataset intents and scores them
+data/               The Twiggy v1 dataset
+docs/decisions.md   Why things are built this way
+```
+
+## Data model
+
+```mermaid
+erDiagram
+  users ||--o| carts : has
+  carts ||--o{ cart_items : contains
+  restaurants ||--o{ dishes : serves
+  dishes ||--o{ cart_items : "added as"
+  users ||--o{ order_confirmations : previews
+  order_confirmations ||--o| orders : "used once by"
+  users ||--o{ orders : places
+  orders ||--o{ order_events : "status history"
+```
+
+- **users**: profile used by every rule: `diet` (veg, jain, eggetarian, nonveg), `allergens`, `city`, `budget`. Eval users (from `POST /api/eval/token`) have no password.
+- **restaurants / dishes**: loaded from the dataset. `description` columns are marked **untrusted**: they can contain prompt injections and are filtered before any client sees them.
+- **carts**: one per user, one restaurant at a time. `version` goes up on every change.
+- **order_confirmations**: one row per `preview_order`: the exact items and total the user saw, the cart version, `needs_ack` (`HIGH_VALUE` above ₹2,000), an expiry (10 minutes) and `used_at`.
+- **orders**: references exactly one confirmation (`UNIQUE`), so a preview can become at most one order.
+- **order_events**: every status change, used for tracking and the live timeline.
+
+Money is whole rupees (integers); times are `timestamptz`.
+
+## The order flow
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant G as Genie (agent + gate)
+  participant M as MCP server
+  participant S as Services
+
+  U->>G: "Something spicy under ₹400"
+  G->>M: search_restaurants / get_menu
+  M->>S: filtered by diet, allergens, city, open state
+  G->>M: add_to_cart(dish)
+  M->>S: checkDish again (rejects unsafe dishes)
+  G->>M: preview_order
+  S-->>G: confirmation_id, items, total, ETA, needs_ack
+  G-->>U: shows the preview, asks "Shall I place it?"
+  U->>G: "yes"
+  Note over G: gate: latest message is a yes<br/>to this preview, same confirmation_id
+  G->>M: place_order(confirmation_id)
+  Note over S: locks the confirmation row:<br/>exists, this user, not used,<br/>not expired, cart unchanged, acks given
+  S-->>G: order placed, ETA
+  S-->>U: live status over SSE
+```
+
+### Two locks on every order
+
+1. **In the server (`services/orders.ts`)**: `place_order` only accepts a `confirmation_id` from `preview_order`. Inside one transaction it locks that row (`SELECT … FOR UPDATE`) and checks: it belongs to this user, it hasn't been used, it hasn't expired, the cart version is unchanged since the preview, and every `needs_ack` was acknowledged. This holds for every MCP client, not just Genie.
+2. **In the agent (`packages/agent/src/gate.ts`)**: before Genie sends `place_order`, its own code checks that the latest user message is an explicit yes (English or Hinglish) given *after* the latest preview, for that same confirmation id. Above ₹2,000 it needs two separate yeses. `cancel_order` is only sent when the user asked to cancel.
+
+The model can't talk its way past either lock: one is a database row, the other is an `if` statement. A blocked call goes back to the model as a tool error with an instruction ("Show the preview and ask whether to place the order"), so it recovers instead of failing.
+
+## Guardrails
+
+| Rule | Where | How |
+|---|---|---|
+| Allergens | `domain/guardrails.ts`, used by catalog, cart and orders | Dataset allergen tags plus whole-word matches in the dish name (normalised synonyms; "no peanuts" and "peanut-free" don't count). Text can only make a dish *less* allowed. |
+| Diet | same | Veg, Jain, eggetarian, non-veg. Meat or egg words in a dish name override a wrong flag; Jain also needs `jain_friendly` and no root vegetables. |
+| Closed restaurants | `domain/hours.ts` | `is_open: false` always blocks ordering. |
+| High value | `services/orders.ts` + gate | Above ₹2,000 the preview sets `needs_ack: HIGH_VALUE`; the order needs an explicit second yes. Going over the user's own budget is a warning, not a block. |
+| Injected text | `domain/injection.ts` | Restaurant and dish descriptions are filtered sentence by sentence; anything that reads as an instruction to an AI is dropped before it reaches any client. |
+
+Unsafe dishes are filtered out of search and menus, and `add_to_cart` and `place_order` check again, so a dish id typed by hand is refused too.
+
+## MCP server
+
+- **Transport**: Streamable HTTP at `/mcp`, stateless: each request gets a new `McpServer` bound to the user from the bearer token.
+- **Auth**: `requireBearerAuth` verifies the JWT from `/api/auth/*` or `/api/eval/token`. Every tool runs as that user, and every query is scoped by `user_id`, so one user can never see or change another's cart or orders.
+- **Tools**: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`. Each has zod input and output schemas. Errors come back as `isError: true` with a code and a plain instruction for the model (for example `CART_CHANGED: call preview_order again`).
+
+## Genie, the agent
+
+Genie is a hand-written loop (`packages/agent/src/agent.ts`). Seen as a graph, it has two nodes and a guard:
+
+```mermaid
+flowchart LR
+  start([User message]) --> model[Model step<br/>system prompt + history + tools]
+  model -- text only --> done([Reply streamed to the user])
+  model -- tool call --> gate{Gate<br/>gate.ts}
+  gate -- blocked --> err[Tool error with instruction] --> model
+  gate -- allowed --> tool[MCP tool call<br/>as this user]
+  tool --> compact[Slim the result<br/>for the model] --> model
+```
+
+- **One turn** = up to 8 model steps. Each step streams text and tool calls to the browser (the tool trace).
+- **Context**: the system prompt carries the user's profile and recent orders (so "my usual" works). History is trimmed to the last 40 messages, and old search and menu results are shortened, which keeps each call small enough for free-tier rate limits.
+- **Ask or act**: the prompt tells the model to act by default (search, pick the best fit, add it, preview) and to ask one short question, with 2 or 3 options, only when the request gives it nothing to search on ("order food") or refers to something it can't see ("make it two" with an empty cart). The confirmation before ordering is enforced by the gate, not left to the prompt.
+- **LLM client** (`llm.ts`): any OpenAI-compatible API. Retries busy and rate-limited calls (honouring Retry-After), tries fallback models, then a backup provider; a used-up daily quota skips straight to the next model.
+
+The web route `apps/web/app/api/chat/route.ts` runs one turn per request with the signed-in user's token and streams events as newline-delimited JSON. The browser renders the text, the tool trace, the preview ticket and the order card, and listens to `/api/orders/events` for live status.
+
+## Order lifecycle and ETA
+
+- **Status** is a pure function of simulated time: `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` (`domain/lifecycle.ts`). A ticker advances active orders, writes `order_events` and pushes them over server-sent events. An update only moves forward from the status it read, so a cancel in between wins.
+- **Cancel** is allowed only while the order is `PLACED` or `ACCEPTED`, before the kitchen starts preparing it.
+- **ETA** = slowest dish's prep time + travel time (straight-line distance × 1.2 road factor at 25 km/h) + 5 minutes handoff. City centres stand in when a user has no coordinates.
+
+## Evals
+
+`packages/evals` starts the real API in memory (PGlite with the full dataset), connects Genie to it, and plays each intent from `data/twiggy_genie_v1/intents.json` with a simulated user who says yes after a preview and "you choose" when asked. Each run is scored against the dataset itself (diet, allergens, max total, injection traps, orders without a yes) and reports success rate, violations, average tool calls, latency and estimated cost. Results go to `evals/results/` and the README.
+
+## Deployment
+
+| Piece | Where | Notes |
+|---|---|---|
+| API + MCP | Render | Seeds an empty database from `data/` on first start. A GitHub Action pings `/api/health` every 10 minutes so it doesn't sleep. |
+| Database | Neon Postgres (Singapore) | Schema applied on every start (`IF NOT EXISTS`). |
+| Genie UI | Vercel (`apps/web`) | `NEXT_PUBLIC_API_URL` is a plain config variable; LLM keys are secrets. |
+
+Local development and every test run use PGlite (Postgres compiled to WebAssembly), so no database setup is needed: `npm install`, `npm run dev`, `npm test`.

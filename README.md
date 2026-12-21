@@ -2,6 +2,8 @@
 
 Order food from any AI assistant over MCP. Say *"something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian"* in Claude, Cursor or Twiggy's own chat, and the agent gets it right, safely.
 
+How it fits together (diagrams, data model, the two locks on every order): [ARCHITECTURE.md](ARCHITECTURE.md). Why it's built this way: [docs/decisions.md](docs/decisions.md).
+
 ## Live
 
 | What | Link |
