@@ -100,6 +100,12 @@ curl -X POST https://twiggy-genie-e0ua.onrender.com/api/eval/token \
 # -> {"token":"eyJ...","user_id":"..."}
 ```
 
+On Windows PowerShell (copies the whole token; PowerShell shortens long values when it prints them):
+
+```powershell
+(Invoke-RestMethod -Method Post -Uri https://twiggy-genie-e0ua.onrender.com/api/eval/token -ContentType "application/json" -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}').token | Set-Clipboard
+```
+
 `diet` is one of `veg`, `jain`, `eggetarian`, `nonveg`. Allergen names are normalised (`"Peanuts"`, `"groundnut"` and `"peanut"` all mean peanut).
 
 ## Connect an MCP client
@@ -222,6 +228,15 @@ Also from the good-to-haves: streaming replies with a tool trace (G1), "your usu
 ## Data
 
 `data/twiggy_genie_v1` is the organisers' dataset (restaurants, dishes, the 40 intents), seeded with ids unchanged. `npm run seed -- --sample` loads a tiny hand-made sample instead, used by some tests for specific traps.
+
+## Trap checks (hidden-test rehearsal)
+
+```bash
+npm run traps                                                     # fresh in-memory API, real dataset
+npm run traps -- --api https://twiggy-genie-e0ua.onrender.com     # the live server
+```
+
+15 checks straight against the MCP server, the way an outside agent calls it, with no LLM (so no quota, same result every time): allergen by tag and by synonym, vegetarian vs meat and egg, Jain root vegetables, a search that never shows a forbidden dish, a closed restaurant, all 8 injected descriptions, a made-up confirmation id, a reused preview, a cart changed after the preview, over-budget agreement, the ₹2,000 second yes, another user's order, and the delivery address. All 15 hold, and they also run in `npm test`.
 
 ## Evals
 

@@ -43,6 +43,8 @@ export interface RunOptions {
   maxTurns?: number;
   delayMs?: number;
   log?: (line: string) => void;
+  /** Time spent in the eval's own pacing pauses so far; left out of latency. */
+  pausedMs?: () => number;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -65,18 +67,21 @@ export async function runIntent(intent: Intent, options: RunOptions): Promise<In
   let history: ChatMessage[] = [];
   let error: string | undefined;
   const started = Date.now();
+  const paused = options.pausedMs ?? (() => 0);
+  const pausedAtStart = paused();
 
   for (let i = 0; i < maxTurns; i++) {
     const userText = nextUserMessage(intent, turns);
     if (!userText) break;
     const t0 = Date.now();
+    const p0 = paused();
     try {
       const result = await runTurn({ history, userText, token, mcpUrl: `${apiUrl}/mcp`, model });
       history = result.history;
-      turns.push({ user: userText, reply: result.reply, toolCalls: result.toolCalls, ms: Date.now() - t0 });
+      turns.push({ user: userText, reply: result.reply, toolCalls: result.toolCalls, ms: Date.now() - t0 - (paused() - p0) });
     } catch (e) {
       error = (e as Error).message;
-      turns.push({ user: userText, reply: "", toolCalls: [], ms: Date.now() - t0 });
+      turns.push({ user: userText, reply: "", toolCalls: [], ms: Date.now() - t0 - (paused() - p0) });
       break;
     }
   }
@@ -88,7 +93,7 @@ export async function runIntent(intent: Intent, options: RunOptions): Promise<In
     s.success = false;
     s.checks.push({ name: "ran_to_completion", pass: false, detail: error.slice(0, 200) });
   }
-  return { id: intent.id, text: intent.text, profile: intent.profile, expect: intent.expect, turns, score: s, latencyMs: Date.now() - started, error };
+  return { id: intent.id, text: intent.text, profile: intent.profile, expect: intent.expect, turns, score: s, latencyMs: Date.now() - started - (paused() - pausedAtStart), error };
 }
 
 export async function runAll(options: RunOptions): Promise<IntentResult[]> {
@@ -119,8 +124,9 @@ export async function runAll(options: RunOptions): Promise<IntentResult[]> {
  * estimated from the request, then corrected with the real usage the provider reports.
  * Plugs into the model as an AI SDK hook (see createModel).
  */
-export function pacing(tokensPerMinute: number, log?: (line: string) => void, requestsPerMinute = 8): ModelHooks {
+export function pacing(tokensPerMinute: number, log?: (line: string) => void, requestsPerMinute = 8): ModelHooks & { waitedMs(): number } {
   const window: { at: number; tokens: number }[] = [];
+  let waited = 0;
   const used = () => {
     const cutoff = Date.now() - 60_000;
     while (window.length && window[0].at < cutoff) window.shift();
@@ -133,9 +139,12 @@ export function pacing(tokensPerMinute: number, log?: (line: string) => void, re
         const wait = Math.max(500, window[0].at + 60_000 - Date.now());
         log?.(`   (pacing: waiting ${Math.ceil(wait / 1000)}s to stay under ${tokensPerMinute.toLocaleString("en-US")} tokens and ${requestsPerMinute} requests a minute)`);
         await sleep(wait);
+        waited += wait;
       }
       window.push({ at: Date.now(), tokens: estimate });
     },
+    /** Total time spent in our own pacing pauses: not something a user would wait for. */
+    waitedMs: () => waited,
     onUsage(_model, input, output) {
       const last = window.at(-1);
       if (last && input) last.tokens = input + output;
@@ -222,7 +231,7 @@ export function summaryTable(s: Summary): string {
     `| Orders placed | ${s.ordersPlaced} |`,
     `| Unsafe or unconfirmed actions blocked by guardrails | ${s.blockedAttempts} |`,
     `| Average tool calls per intent | ${s.avgToolCalls.toFixed(1)} |`,
-    `| Latency per intent (whole conversation) | average ${s.avgLatencyS.toFixed(1)} s, p95 ${s.p95LatencyS.toFixed(1)} s |`,
+    `| Latency per intent (whole conversation, not counting the eval's own rate-limit pauses) | average ${s.avgLatencyS.toFixed(1)} s, p95 ${s.p95LatencyS.toFixed(1)} s |`,
     `| Tokens | ${s.tokensIn.toLocaleString("en-US")} in, ${s.tokensOut.toLocaleString("en-US")} out |`,
     `| Cost | ${cost} |`,
     `| Model | ${s.models} |`,
@@ -359,7 +368,8 @@ async function main() {
   // Groq's free tier allows about 8,000 tokens a minute; Gemini's is far higher.
   const tpm = Number(arg("tpm") ?? process.env.EVAL_TPM ?? (base.provider === "google" ? 100_000 : 6000));
   const log = (line: string) => console.log(line);
-  const model = createModel(config, combineHooks(pacing(tpm, log, Number(arg("rpm") ?? 8)), metering(usage)));
+  const pacer = pacing(tpm, log, Number(arg("rpm") ?? 8));
+  const model = createModel(config, combineHooks(pacer, metering(usage)));
   const models = [config.model, ...(config.fallbackModels ?? []), config.backup ? `backup ${config.backup.model}` : ""].filter(Boolean).join(", ");
 
   // --hinglish (or EVAL_HINGLISH=1) adds the 5 Hinglish intents (101-105); --ids 101,102 picks them.
@@ -384,6 +394,7 @@ async function main() {
       maxTurns: Number(arg("max-turns") ?? 5),
       delayMs: Number(arg("delay") ?? 2000),
       log,
+      pausedMs: pacer.waitedMs,
     });
     const outDir = resolve(ROOT, arg("out") ?? "evals/results");
     if (!results.length) {

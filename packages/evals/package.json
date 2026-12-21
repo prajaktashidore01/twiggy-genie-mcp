@@ -6,7 +6,8 @@
   "scripts": {
     "evals": "tsx src/run.ts",
     "test": "node --import tsx --test --test-reporter=spec --test-force-exit test/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "traps": "tsx src/traps.ts"
   },
   "dependencies": {
     "@twiggy/agent": "*",

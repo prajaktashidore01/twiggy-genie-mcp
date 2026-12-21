@@ -14,7 +14,8 @@
     "build:web": "npm run build -w apps/web",
     "test": "npm test -w packages/agent && npm test -w packages/evals && npm test -w apps/api",
     "typecheck": "npm run typecheck -w packages/agent && npm run typecheck -w packages/evals && npm run typecheck -w apps/api && npm run typecheck -w apps/web",
-    "evals": "npm run evals -w packages/evals --"
+    "evals": "npm run evals -w packages/evals --",
+    "traps": "npm run traps -w packages/evals --"
   },
   "engines": {
     "node": ">=20"
