@@ -2,7 +2,39 @@
 
 Order food from any AI assistant over MCP. Say *"something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian"* in Claude, Cursor or Twiggy's own chat, and the agent gets it right, safely.
 
-How it fits together (diagrams, data model, the two locks on every order): [ARCHITECTURE.md](ARCHITECTURE.md). Why it's built this way: [docs/decisions.md](docs/decisions.md).
+```mermaid
+flowchart LR
+  subgraph Clients
+    B[Browser: Genie UI]
+    CD[Claude Desktop / Cursor / MCP Inspector]
+  end
+  subgraph Vercel
+    W[Next.js app<br/>/api/chat runs Genie]
+  end
+  subgraph Render
+    R[REST routes /api/*]
+    M[MCP server /mcp<br/>Streamable HTTP + bearer auth]
+    S[Service layer<br/>users, catalog, cart, orders]
+    D[Domain rules<br/>guardrails, injection, ETA, lifecycle]
+    T[Order simulator<br/>status ticker + SSE]
+  end
+  LLM[(LLM provider<br/>Gemini / Groq)]
+  PG[(Postgres on Neon)]
+
+  B -- login, profile, cart, live status --> R
+  B -- chat message --> W
+  W -- model calls --> LLM
+  W -- tool calls with the user's token --> M
+  CD -- tool calls with the user's token --> M
+  R --> S
+  M --> S
+  S --> D
+  S --> PG
+  T --> PG
+  T -- order events --> R
+```
+
+Every safety rule lives in the API's service layer, so REST, MCP clients and Genie all pass through the same checks. More diagrams (data model, order flow, the agent loop): [ARCHITECTURE.md](ARCHITECTURE.md). Why it's built this way: [docs/decisions.md](docs/decisions.md).
 
 ## Live
 
