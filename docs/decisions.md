@@ -63,4 +63,9 @@ Found on the first day with a real model (21 Dec):
 
 ## Eval failures and fixes
 
-(Fill in as the eval script finds them.)
+### Run 1 (21 Dec, Groq gpt-oss-120b): 17 / 40
+
+Two different problems were mixed together in that number:
+
+1. **Free-tier rate limits, not the agent.** About 20 intents stopped with 0 tool calls. Groq's free tier allows about 7,000 input tokens a minute and each call sends about 3,000, so after a few intents every call got a 429, the fallback model refused too (its limit is 1,000 output tokens a minute) and the backup's daily quota was gone. Changes: the eval runner now paces itself under a tokens-per-minute budget (`--tpm`), waits out 429s using the wait time the provider gives (header or "try again in 19.7s" in the message), uses one model for comparable results, caps output at 800 tokens, and reports provider errors as "error", separately from agent failures.
+2. **A real agent failure.** On "a dessert under 150", "jain food, gluten free" and "order 10 paneer biryanis", Genie searched, listed a few options and wrote "Let me know which one you'd like." It never added anything, so no order and no ₹2,000 check. The prompt said "pick the best option and add it", but the model preferred asking. Change: the prompt now says to pick, add and preview without asking the user to choose, because the preview is already the point where they can say yes or ask for something else. The scripted user was also fixed: it only answered replies ending in "?", so "Let me know which one" ended the conversation early.

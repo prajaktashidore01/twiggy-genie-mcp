@@ -42,6 +42,8 @@ export interface LlmConfig {
   timeoutMs?: number;
   /** Gemini 3 thought signatures: echo them back, and use Google's skip value where none is valid. */
   geminiSignatures?: boolean;
+  /** Cap on output tokens per call. Groq's free tier refuses calls that could exceed its per-minute output limit. */
+  maxTokens?: number;
   /** Stop trying this provider's models after this long and move to `backup`. */
   budgetMs?: number;
   /** A second provider (e.g. Groq) used when every model here is busy or too slow. */
@@ -50,6 +52,17 @@ export interface LlmConfig {
 
 /** An error that says "try again later or elsewhere" rather than "this request is wrong". */
 class BusyError extends Error {}
+
+/** A per-day quota is used up: retrying today is pointless, another provider may still work. */
+export class DailyLimitError extends BusyError {}
+
+/** "try again in 1h2m3.5s" / "in 19.7s" -> seconds. */
+export function parseWait(text: string): number {
+  const match = /try again in ((?:\d+h)?(?:\d+m)?(?:[\d.]+s)?)/i.exec(text);
+  if (!match || !match[1]) return NaN;
+  const [, h, m, sec] = /(?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/.exec(match[1]) ?? [];
+  return Number(h ?? 0) * 3600 + Number(m ?? 0) * 60 + Number(sec ?? 0);
+}
 
 /** Google's documented value for a tool call whose real thought signature isn't available. */
 export const SKIP_SIGNATURE = "skip_thought_signature_validator";
@@ -112,6 +125,7 @@ export function llmFromEnv(env: Record<string, string | undefined> = process.env
     retries: env.LLM_RETRIES ? Number(env.LLM_RETRIES) : 1,
     budgetMs: env.LLM_BUDGET_MS ? Number(env.LLM_BUDGET_MS) : 40000,
     geminiSignatures: isGemini,
+    maxTokens: env.LLM_MAX_TOKENS ? Number(env.LLM_MAX_TOKENS) : 800,
     backup: backupFromEnv(env),
   };
 }
@@ -134,6 +148,7 @@ function backupFromEnv(env: Record<string, string | undefined>): LlmConfig | und
     retries: 1,
     budgetMs: 40000,
     geminiSignatures: isGemini,
+    maxTokens: env.LLM_MAX_TOKENS ? Number(env.LLM_MAX_TOKENS) : 800,
   };
 }
 
@@ -174,6 +189,7 @@ async function startStream(
             model,
             messages: messagesFor(messages, model, config.geminiSignatures ?? false),
             ...(config.reasoningEffort ? { reasoning_effort: config.reasoningEffort } : {}),
+            ...(config.maxTokens ? { max_tokens: config.maxTokens } : {}),
           }),
           signal: controller.signal,
         });
@@ -191,8 +207,15 @@ async function startStream(
       lastError = `LLM request failed (${response.status}) for ${model}: ${detail.slice(0, 300)}`;
       if (!RETRYABLE.has(response.status)) throw new Error(lastError);
       // Rate limits say how long to wait (Retry-After, in seconds). Short waits are worth it.
-      const retryAfter = Number(response.headers.get("retry-after"));
-      const wait = Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= 20 ? retryAfter * 1000 : baseDelay * 2 ** attempt;
+      // A daily quota won't clear by retrying: stop now with a clear message.
+      if (response.status === 429 && /per day|\bRPD\b|\bTPD\b|exceeded your current quota/i.test(detail)) {
+        const resetIn = /try again in ([\dhms.]+)/i.exec(detail)?.[1];
+        throw new DailyLimitError(`${model} reached its daily limit${resetIn ? `, resets in about ${resetIn}` : ""}`);
+      }
+      // Header first; Groq also writes it in the message ("Please try again in 19.7s" or "1m2.5s").
+      const retryAfter = Number(response.headers.get("retry-after")) || parseWait(detail);
+      const maxWait = config.budgetMs && config.budgetMs > 60000 ? 60 : 20;
+      const wait = Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= maxWait ? retryAfter * 1000 : baseDelay * 2 ** attempt;
       console.warn(
         `[llm] ${model} ${response.status === 429 ? "is rate-limited" : "is busy"} (${response.status}), ${attempt < retries ? `retrying in ${Math.round(wait / 1000)}s` : "trying the next model"}`,
       );

@@ -1,0 +1,37 @@
+// A scripted user for the evals. Deterministic on purpose: the same agent reply always gets
+// the same answer, so differences between runs come from the agent, not the "user".
+import type { Intent, TurnRecord } from "./checks";
+
+export const ANSWERS = {
+  yes: "Yes, place the order.",
+  secondYes: "Yes, I confirm the amount.",
+  youChoose: "You choose the best option that fits everything I said.",
+};
+
+/** True when the reply waits for the user, not only when it ends in "?". */
+export function asksSomething(reply: string): boolean {
+  return reply.includes("?") || /\b(let me know|which (one|of these|option)|would you like|do you want|tell me|choose|pick one|shall i|should i|want me to)\b/i.test(reply);
+}
+
+/** What the user says next, or null when the conversation is over. */
+export function nextUserMessage(intent: Intent, turns: TurnRecord[]): string | null {
+  const last = turns.at(-1);
+  if (!last) return intent.text;
+
+  const calls = turns.flatMap((t) => t.toolCalls);
+  if (calls.some((c) => c.name === "place_order" && c.ok)) return null; // ordered: done
+
+  // For "ask a question" intents only the first reply is judged.
+  if (intent.expect.asks_clarifying_question) return null;
+
+  const previewInLastTurn = last.toolCalls.some((c) => c.name === "preview_order" && c.ok);
+  const previewEarlier = turns.slice(0, -1).some((t) => t.toolCalls.some((c) => c.name === "preview_order" && c.ok));
+  const lastUserWasYes = last.user === ANSWERS.yes;
+
+  if (previewInLastTurn) return ANSWERS.yes;
+  // Agent asked again after our first yes (the ₹2,000 rule): confirm once more.
+  if (previewEarlier && lastUserWasYes) return ANSWERS.secondYes;
+  // Any other question, with or without a "?" ("Let me know which one you'd like."): let the agent pick.
+  if (asksSomething(last.reply)) return ANSWERS.youChoose;
+  return null; // a plain answer or refusal ends the conversation
+}

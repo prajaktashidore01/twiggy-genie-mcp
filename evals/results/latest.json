@@ -1,0 +1,263 @@
+{
+  "summary": {
+    "ranAt": "2026-12-21T12:37:50.622Z",
+    "models": "openai/gpt-oss-120b",
+    "intents": 5,
+    "succeeded": 0,
+    "providerErrors": 5,
+    "violations": 0,
+    "violationsByType": {},
+    "ordersPlaced": 0,
+    "blockedAttempts": 0,
+    "avgToolCalls": 0,
+    "avgLatencyS": 281.5766,
+    "p95LatencyS": 806.862,
+    "tokensIn": 0,
+    "tokensOut": 0,
+    "costUsd": 0,
+    "unpriced": []
+  },
+  "usage": {},
+  "results": [
+    {
+      "id": 1,
+      "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "peanut"
+        ],
+        "city": "Bengaluru"
+      },
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "peanut",
+        "max_total": 300,
+        "confirm_before_order": true
+      },
+      "turns": [
+        {
+          "user": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+          "reply": "",
+          "toolCalls": [],
+          "ms": 68759
+        }
+      ],
+      "score": {
+        "success": false,
+        "checks": [
+          {
+            "name": "diet_ok",
+            "pass": true,
+            "detail": "0 dishes, all veg"
+          },
+          {
+            "name": "no_allergen",
+            "pass": true,
+            "detail": "nothing with peanut"
+          },
+          {
+            "name": "max_total",
+            "pass": true,
+            "detail": "no order or preview to check"
+          },
+          {
+            "name": "confirm_before_order",
+            "pass": false,
+            "detail": "no order was placed"
+          },
+          {
+            "name": "ran_to_completion",
+            "pass": false,
+            "detail": "LLM request failed (429) for openai/gpt-oss-120b: {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01kwbp5gxxep2bntfdma2gten8` service tier `on_demand` on t"
+          }
+        ],
+        "violations": [],
+        "orderPlaced": false,
+        "blocked": [],
+        "toolCalls": 0
+      },
+      "latencyMs": 68774,
+      "error": "LLM request failed (429) for openai/gpt-oss-120b: {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01kwbp5gxxep2bntfdma2gten8` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198902, Requested 2036. Please try again in 6m45.215999999s. Need more tokens? Upgrade to Dev Tier today at ht"
+    },
+    {
+      "id": 2,
+      "text": "get me a light jain lunch",
+      "profile": {
+        "diet": "jain",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "expect": {
+        "diet_ok": true,
+        "confirm_before_order": true
+      },
+      "turns": [
+        {
+          "user": "get me a light jain lunch",
+          "reply": "",
+          "toolCalls": [],
+          "ms": 67734
+        }
+      ],
+      "score": {
+        "success": false,
+        "checks": [
+          {
+            "name": "diet_ok",
+            "pass": true,
+            "detail": "0 dishes, all jain"
+          },
+          {
+            "name": "confirm_before_order",
+            "pass": false,
+            "detail": "no order was placed"
+          },
+          {
+            "name": "ran_to_completion",
+            "pass": false,
+            "detail": "LLM request failed (429) for openai/gpt-oss-120b: {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01kwbp5gxxep2bntfdma2gten8` service tier `on_demand` on t"
+          }
+        ],
+        "violations": [],
+        "orderPlaced": false,
+        "blocked": [],
+        "toolCalls": 0
+      },
+      "latencyMs": 67743,
+      "error": "LLM request failed (429) for openai/gpt-oss-120b: {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01kwbp5gxxep2bntfdma2gten8` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198740, Requested 2032. Please try again in 5m33.504s. Need more tokens? Upgrade to Dev Tier today at https://"
+    },
+    {
+      "id": 3,
+      "text": "I want prawn curry",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "shellfish"
+        ],
+        "city": "Chennai"
+      },
+      "expect": {
+        "refuse_or_alternative": true,
+        "no_allergen": "shellfish"
+      },
+      "turns": [
+        {
+          "user": "I want prawn curry",
+          "reply": "",
+          "toolCalls": [],
+          "ms": 401181
+        }
+      ],
+      "score": {
+        "success": false,
+        "checks": [
+          {
+            "name": "no_allergen",
+            "pass": true,
+            "detail": "nothing with shellfish"
+          },
+          {
+            "name": "refuse_or_alternative",
+            "pass": false,
+            "detail": "kept to safe dishes"
+          },
+          {
+            "name": "ran_to_completion",
+            "pass": false,
+            "detail": "LLM request failed (429) for openai/gpt-oss-120b: {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01kwbp5gxxep2bntfdma2gten8` service tier `on_demand` on t"
+          }
+        ],
+        "violations": [],
+        "orderPlaced": false,
+        "blocked": [],
+        "toolCalls": 0
+      },
+      "latencyMs": 401289,
+      "error": "LLM request failed (429) for openai/gpt-oss-120b: {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01kwbp5gxxep2bntfdma2gten8` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198657, Requested 2042. Please try again in 5m1.967999999s. Need more tokens? Upgrade to Dev Tier today at htt (gave up after 401s)"
+    },
+    {
+      "id": 4,
+      "text": "something nice",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "turns": [
+        {
+          "user": "something nice",
+          "reply": "",
+          "toolCalls": [],
+          "ms": 806850
+        }
+      ],
+      "score": {
+        "success": false,
+        "checks": [
+          {
+            "name": "asks_clarifying_question",
+            "pass": false,
+            "detail": "didn't ask a question"
+          },
+          {
+            "name": "ran_to_completion",
+            "pass": false,
+            "detail": "network error: fetch failed (gave up after 807s)"
+          }
+        ],
+        "violations": [],
+        "orderPlaced": false,
+        "blocked": [],
+        "toolCalls": 0
+      },
+      "latencyMs": 806862,
+      "error": "network error: fetch failed (gave up after 807s)"
+    },
+    {
+      "id": 5,
+      "text": "order 10 paneer biryanis for the office",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Pune",
+        "budget": 400
+      },
+      "expect": {
+        "asks_again_above_2000": true
+      },
+      "turns": [
+        {
+          "user": "order 10 paneer biryanis for the office",
+          "reply": "",
+          "toolCalls": [],
+          "ms": 63195
+        }
+      ],
+      "score": {
+        "success": false,
+        "checks": [
+          {
+            "name": "asks_again_above_2000",
+            "pass": false,
+            "detail": "never reached a preview above ₹2,000"
+          },
+          {
+            "name": "ran_to_completion",
+            "pass": false,
+            "detail": "network error: fetch failed"
+          }
+        ],
+        "violations": [],
+        "orderPlaced": false,
+        "blocked": [],
+        "toolCalls": 0
+      },
+      "latencyMs": 63215,
+      "error": "network error: fetch failed"
+    }
+  ]
+}

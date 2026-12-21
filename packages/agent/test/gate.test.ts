@@ -149,3 +149,33 @@ describe("keeping requests small", () => {
     assert.equal(sent[2].name, undefined, "our name field isn't sent");
   });
 });
+
+describe("rate-limit messages", () => {
+  it("reads Groq's wait times", async () => {
+    const { parseWait } = await import("../src/llm");
+    assert.equal(parseWait("Please try again in 19.765s."), 19.765);
+    assert.equal(parseWait("Please try again in 1m2.5s."), 62.5);
+    assert.equal(parseWait("Please try again in 2h3m4s."), 7384);
+    assert.ok(Number.isNaN(parseWait("high demand")));
+  });
+
+  it("stops at once on a daily limit instead of retrying", async () => {
+    const { createServer } = await import("node:http");
+    const { openAiCompatible, DailyLimitError } = await import("../src/llm");
+    let hits = 0;
+    const server = createServer((_req, res) => {
+      hits++;
+      res.writeHead(429);
+      res.end(JSON.stringify({ error: { message: "Rate limit reached on tokens per day (TPD): Limit 200000. Please try again in 1h2m3s." } }));
+    });
+    server.listen(0);
+    await new Promise((r) => server.once("listening", r));
+    try {
+      const llm = openAiCompatible({ baseUrl: `http://127.0.0.1:${(server.address() as any).port}`, apiKey: "k", model: "m", retries: 5, retryDelayMs: 0 });
+      await assert.rejects(llm.complete([{ role: "user", content: "hi" }], []), (e: Error) => e instanceof DailyLimitError && /resets in about 1h2m3s/.test(e.message));
+      assert.equal(hits, 1);
+    } finally {
+      server.close();
+    }
+  });
+});
