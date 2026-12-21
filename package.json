@@ -7,6 +7,7 @@
   ],
   "scripts": {
     "dev": "npm run dev -w apps/api",
+    "start": "npm run start -w apps/api",
     "seed": "npm run seed -w apps/api",
     "test": "npm test -w apps/api",
     "typecheck": "npm run typecheck -w apps/api"
