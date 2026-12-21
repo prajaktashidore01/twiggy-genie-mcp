@@ -1,7 +1,7 @@
-// Connects to the Twiggy MCP server as one user and turns its tools into LLM tool specs.
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { ToolSpec } from "./llm";
+// Connects to the Twiggy MCP server as one user (with the AI SDK's MCP client) and turns its
+// tools into AI SDK tools for the agent.
+import { createMCPClient } from "@ai-sdk/mcp";
+import { jsonSchema, tool, type JSONSchema7, type ToolSet } from "ai";
 
 // Keywords every provider understands. Gemini rejects $schema, additionalProperties,
 // exclusiveMinimum and friends, so everything else is dropped.
@@ -22,29 +22,14 @@ export function cleanSchema(schema: unknown): Record<string, unknown> {
       out[key] = value;
     }
   }
+  if (out.type === "object" && !out.properties) out.properties = {};
   return out;
 }
 
-export interface McpTool {
+export interface McpToolDefinition {
   name: string;
   description?: string;
   inputSchema: Record<string, unknown>;
-}
-
-export function toToolSpecs(tools: McpTool[]): ToolSpec[] {
-  return tools.map((tool) => {
-    const parameters = cleanSchema(tool.inputSchema);
-    const hasParams = parameters.properties && Object.keys(parameters.properties as object).length > 0;
-    return {
-      type: "function",
-      function: {
-        name: tool.name,
-        description: tool.description ?? tool.name,
-        // Gemini refuses an object schema with no properties, so no-argument tools omit it.
-        ...(hasParams ? { parameters } : {}),
-      },
-    };
-  });
 }
 
 export interface ToolResult {
@@ -52,22 +37,21 @@ export interface ToolResult {
   data: Record<string, unknown>;
 }
 
-export interface TwiggyTools {
-  specs: ToolSpec[];
+export interface TwiggyConnection {
+  definitions: McpToolDefinition[];
   call(name: string, args: Record<string, unknown>): Promise<ToolResult>;
   close(): Promise<void>;
 }
 
-/** Opens an MCP session for the user that owns `token`. */
-export async function connectTwiggy(mcpUrl: string, token: string): Promise<TwiggyTools> {
-  const client = new Client({ name: "genie", version: "0.1.0" });
-  const transport = new StreamableHTTPClientTransport(new URL(mcpUrl), {
-    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+/** Opens an MCP connection (Streamable HTTP) for the user that owns `token`. */
+export async function connectTwiggy(mcpUrl: string, token: string): Promise<TwiggyConnection> {
+  const client = await createMCPClient({
+    transport: { type: "http", url: mcpUrl, headers: { Authorization: `Bearer ${token}` } },
+    clientName: "genie",
   });
-  await client.connect(transport);
   const { tools } = await client.listTools();
   return {
-    specs: toToolSpecs(tools as McpTool[]),
+    definitions: tools as McpToolDefinition[],
     async call(name, args) {
       const result = await client.callTool({ name, arguments: args });
       const text = (result.content as { type: string; text?: string }[] | undefined)?.find((c) => c.type === "text")?.text ?? "{}";
@@ -81,6 +65,28 @@ export async function connectTwiggy(mcpUrl: string, token: string): Promise<Twig
     },
     close: () => client.close(),
   };
+}
+
+/**
+ * The MCP tools as AI SDK tools. Each call goes to the server as this user; the full result
+ * is handed to `onResult` (for the cart panel, ticket and order card) and the model gets a
+ * slimmed version. preview_order stays whole: the gate reads its confirmation id.
+ */
+export function twiggyTools(connection: TwiggyConnection, onResult: (toolCallId: string, name: string, result: ToolResult) => void): ToolSet {
+  return Object.fromEntries(
+    connection.definitions.map((def) => [
+      def.name,
+      tool({
+        description: def.description ?? def.name,
+        inputSchema: jsonSchema(cleanSchema(def.inputSchema) as JSONSchema7),
+        execute: async (args: unknown, { toolCallId }: { toolCallId: string }) => {
+          const result = await connection.call(def.name, (args ?? {}) as Record<string, unknown>);
+          onResult(toolCallId, def.name, result);
+          return def.name === "preview_order" ? result.data : compactForModel(def.name, result.data);
+        },
+      }),
+    ]),
+  );
 }
 
 type Row = Record<string, unknown>;

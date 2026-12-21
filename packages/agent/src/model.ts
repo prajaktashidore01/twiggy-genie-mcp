@@ -1,0 +1,324 @@
+// The language model behind Genie, built on the Vercel AI SDK providers.
+//
+// Gemini uses @ai-sdk/google (which also handles Gemini 3 thought signatures), Groq uses
+// @ai-sdk/groq, and anything else OpenAI-compatible (OpenRouter, ...) uses
+// @ai-sdk/openai-compatible. So the model is a setting, not a code change.
+//
+// On top of the providers sits one small resilience layer, because free tiers are busy:
+// retry a 503/429 (honouring the wait the provider asks for), move to the fallback models,
+// then to a backup provider. A used-up daily quota skips straight to the next model.
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createGroq } from "@ai-sdk/groq";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import {
+  APICallError,
+  type LanguageModelV4,
+  type LanguageModelV4CallOptions,
+  type LanguageModelV4StreamPart,
+  type SharedV4ProviderOptions,
+} from "@ai-sdk/provider";
+
+export type ProviderKind = "google" | "groq" | "openai-compatible";
+
+export interface ModelConfig {
+  provider: ProviderKind;
+  baseUrl: string;
+  apiKey: string;
+  /** e.g. gemini-3.8-flash or openai/gpt-oss-120b */
+  model: string;
+  /** Tried in order when the main model is busy (503/429/5xx) or out of quota for the day. */
+  fallbackModels?: string[];
+  temperature?: number;
+  /** Retries per model before moving to the next one. */
+  retries?: number;
+  /** Base wait between retries, doubled each time. Tests set it to 0. */
+  retryDelayMs?: number;
+  /** Gemini 3 and gpt-oss "think" first: "low" keeps each step fast. */
+  reasoningEffort?: "low" | "medium" | "high";
+  /** Give up on one request (then retry or fall back) when the provider hasn't answered by then. */
+  timeoutMs?: number;
+  /** Cap on output tokens per call (Groq's free tier refuses calls that could exceed its limit). */
+  maxTokens?: number;
+  /** Stop trying this provider's models after this long and move to `backup`. */
+  budgetMs?: number;
+  /** A second provider (e.g. Groq) used when every model above is busy or too slow. */
+  backup?: ModelConfig;
+}
+
+/** Optional hooks: the eval script uses them to pace requests and count tokens per model. */
+export interface ModelHooks {
+  beforeCall?(options: LanguageModelV4CallOptions): Promise<void> | void;
+  onUsage?(model: string, inputTokens: number, outputTokens: number): void;
+}
+
+/** "Try again later or elsewhere", as opposed to "this request is wrong". */
+export class BusyError extends Error {}
+
+/** A per-day quota is used up: retrying today is pointless, another model may still work. */
+export class DailyLimitError extends BusyError {}
+
+/** "try again in 1h2m3.5s" / "in 19.7s" -> seconds. */
+export function parseWait(text: string): number {
+  const match = /try again in ((?:\d+h)?(?:\d+m)?(?:[\d.]+s)?)/i.exec(text);
+  if (!match || !match[1]) return NaN;
+  const [, h, m, sec] = /(?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/.exec(match[1]) ?? [];
+  return Number(h ?? 0) * 3600 + Number(m ?? 0) * 60 + Number(sec ?? 0);
+}
+
+const GEMINI_HOST = "generativelanguage.googleapis.com";
+
+function providerKind(baseUrl: string, explicit?: string): ProviderKind {
+  if (explicit === "google" || explicit === "groq" || explicit === "openai-compatible") return explicit;
+  if (baseUrl.includes(GEMINI_HOST)) return "google";
+  if (baseUrl.includes("groq.com")) return "groq";
+  return "openai-compatible";
+}
+
+const list = (value: string | undefined, fallback = "") =>
+  (value ?? fallback)
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+
+/** Reads LLM_* (and LLM_BACKUP_*) settings: the same variables as before the AI SDK. */
+export function modelConfigFromEnv(env: Record<string, string | undefined> = process.env): ModelConfig {
+  const apiKey = env.LLM_API_KEY ?? env.GEMINI_API_KEY ?? "";
+  if (!apiKey) throw new Error("Set LLM_API_KEY (your Gemini or Groq key).");
+  const baseUrl = (env.LLM_BASE_URL ?? `https://${GEMINI_HOST}/v1beta/openai`).replace(/\/$/, "");
+  const provider = providerKind(baseUrl, env.LLM_PROVIDER);
+  return {
+    provider,
+    baseUrl,
+    apiKey,
+    model: env.LLM_MODEL ?? "gemini-3.8-flash",
+    fallbackModels: list(env.LLM_FALLBACK_MODELS, provider === "google" ? "gemini-3.7-flash,gemini-3.5-flash" : ""),
+    temperature: env.LLM_TEMPERATURE ? Number(env.LLM_TEMPERATURE) : 0.2,
+    reasoningEffort: ((env.LLM_REASONING_EFFORT ?? (provider === "google" ? "low" : "")) || undefined) as ModelConfig["reasoningEffort"],
+    timeoutMs: env.LLM_TIMEOUT_MS ? Number(env.LLM_TIMEOUT_MS) : 20000,
+    retries: env.LLM_RETRIES ? Number(env.LLM_RETRIES) : 1,
+    budgetMs: env.LLM_BUDGET_MS ? Number(env.LLM_BUDGET_MS) : 40000,
+    maxTokens: env.LLM_MAX_TOKENS ? Number(env.LLM_MAX_TOKENS) : 800,
+    backup: backupFromEnv(env),
+  };
+}
+
+/** Optional second provider: LLM_BACKUP_BASE_URL, LLM_BACKUP_API_KEY, LLM_BACKUP_MODEL. */
+function backupFromEnv(env: Record<string, string | undefined>): ModelConfig | undefined {
+  const apiKey = env.LLM_BACKUP_API_KEY;
+  const model = env.LLM_BACKUP_MODEL;
+  if (!apiKey || !model) return undefined;
+  const baseUrl = (env.LLM_BACKUP_BASE_URL ?? "https://api.groq.com/openai/v1").replace(/\/$/, "");
+  return {
+    provider: providerKind(baseUrl, env.LLM_BACKUP_PROVIDER),
+    baseUrl,
+    apiKey,
+    model,
+    fallbackModels: list(env.LLM_BACKUP_FALLBACK_MODELS),
+    temperature: env.LLM_TEMPERATURE ? Number(env.LLM_TEMPERATURE) : 0.2,
+    reasoningEffort: (env.LLM_BACKUP_REASONING_EFFORT || undefined) as ModelConfig["reasoningEffort"],
+    timeoutMs: 20000,
+    retries: 1,
+    budgetMs: 40000,
+    maxTokens: env.LLM_MAX_TOKENS ? Number(env.LLM_MAX_TOKENS) : 800,
+  };
+}
+
+/** One AI SDK model for a provider config. */
+export function providerModel(config: ModelConfig, modelId: string): LanguageModelV4 {
+  switch (config.provider) {
+    case "google":
+      // The native Gemini API; an OpenAI-compatibility URL from older settings is ignored.
+      return createGoogleGenerativeAI({
+        apiKey: config.apiKey,
+        ...(config.baseUrl.includes(GEMINI_HOST) ? {} : { baseURL: config.baseUrl }),
+      })(modelId);
+    case "groq":
+      return createGroq({ apiKey: config.apiKey, baseURL: config.baseUrl })(modelId);
+    default:
+      return createOpenAICompatible({ name: "llm", baseURL: config.baseUrl, apiKey: config.apiKey, includeUsage: true })(modelId);
+  }
+}
+
+/** Per-provider settings: Gemini's thinking level, Groq's reasoning effort. */
+export function providerOptionsFor(config: ModelConfig): SharedV4ProviderOptions {
+  if (!config.reasoningEffort) return {};
+  switch (config.provider) {
+    case "google":
+      return { google: { thinkingConfig: { thinkingLevel: config.reasoningEffort } } };
+    case "groq":
+      return { groq: { reasoningEffort: config.reasoningEffort } };
+    default:
+      return { llm: { reasoningEffort: config.reasoningEffort } };
+  }
+}
+
+// Overloaded or rate-limited: worth waiting and retrying, or trying another model.
+const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
+const DAILY = /per day|\bRPD\b|\bTPD\b|exceeded your current quota/i;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+interface Candidate {
+  id: string;
+  config: ModelConfig;
+  model: LanguageModelV4;
+}
+
+function candidatesFor(config: ModelConfig, make: typeof providerModel): Candidate[] {
+  const ids = [config.model, ...(config.fallbackModels ?? [])].filter((id, i, all) => all.indexOf(id) === i);
+  return ids.map((id) => ({ id, config, model: make(config, id) }));
+}
+
+type Failure = { kind: "busy" | "daily" | "fatal"; message: string; waitSeconds?: number };
+
+function classify(error: unknown, model: string, timedOut: boolean, timeoutMs: number): Failure {
+  if (timedOut) return { kind: "busy", message: `${model} didn't answer within ${Math.round(timeoutMs / 1000)}s` };
+  if (APICallError.isInstance(error)) {
+    const status = error.statusCode ?? 0;
+    const detail = `${error.responseBody ?? ""} ${error.message}`;
+    if (status === 429 && DAILY.test(detail)) {
+      const resetIn = /try again in ([\dhms.]+)/i.exec(detail)?.[1]?.replace(/\.$/, "");
+      return { kind: "daily", message: `${model} reached its daily limit${resetIn ? `, resets in about ${resetIn}` : ""}` };
+    }
+    const message = `LLM request failed (${status || "network"}) for ${model}: ${(error.responseBody ?? error.message).slice(0, 300)}`;
+    if (RETRYABLE.has(status) || (!status && error.isRetryable)) {
+      const header = Number(error.responseHeaders?.["retry-after"]);
+      return { kind: "busy", message, waitSeconds: header || parseWait(detail) };
+    }
+    return { kind: "fatal", message };
+  }
+  const text = (error as Error)?.message ?? String(error);
+  // fetch failures (DNS, reset connections) are worth another try
+  if (/fetch failed|ECONNRESET|ETIMEDOUT|socket|network/i.test(text)) return { kind: "busy", message: `network error: ${text}` };
+  return { kind: "fatal", message: text };
+}
+
+/**
+ * Wraps a provider config (and its backup) as one AI SDK language model with retries,
+ * fallbacks and a backup provider. The agent only ever sees a single model.
+ */
+export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: typeof providerModel = providerModel): LanguageModelV4 {
+  const groups = [candidatesFor(config, make), ...(config.backup ? [candidatesFor(config.backup, make)] : [])];
+
+  async function start<T>(options: LanguageModelV4CallOptions, call: (model: LanguageModelV4, o: LanguageModelV4CallOptions) => PromiseLike<T>) {
+    let lastError = "";
+    let tried = 0;
+    let daily = 0;
+    for (const [g, group] of groups.entries()) {
+      const groupConfig = group[0].config;
+      const started = Date.now();
+      if (g > 0) console.warn(`[llm] ${lastError}. Switching to the backup provider (${groupConfig.model}).`);
+      models: for (const candidate of group) {
+        tried++;
+        const retries = candidate.config.retries ?? 1;
+        const baseDelay = candidate.config.retryDelayMs ?? 1000;
+        const timeoutMs = candidate.config.timeoutMs ?? 20000;
+        for (let attempt = 0; attempt <= retries; attempt++) {
+          if (groupConfig.budgetMs && Date.now() - started > groupConfig.budgetMs) {
+            lastError = `${lastError || "LLM busy"} (gave up after ${Math.round((Date.now() - started) / 1000)}s)`;
+            break models;
+          }
+          await hooks.beforeCall?.(options);
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), timeoutMs);
+          const signal = options.abortSignal ? AbortSignal.any([options.abortSignal, controller.signal]) : controller.signal;
+          try {
+            const result = await call(candidate.model, {
+              ...options,
+              abortSignal: signal,
+              maxOutputTokens: options.maxOutputTokens ?? candidate.config.maxTokens,
+              temperature: options.temperature ?? candidate.config.temperature,
+              providerOptions: { ...providerOptionsFor(candidate.config), ...options.providerOptions },
+            });
+            clearTimeout(timer);
+            return { result, model: candidate.id };
+          } catch (error) {
+            clearTimeout(timer);
+            if (options.abortSignal?.aborted) throw error;
+            const failure = classify(error, candidate.id, controller.signal.aborted, timeoutMs);
+            lastError = failure.message;
+            if (failure.kind === "fatal") throw new Error(failure.message, { cause: error });
+            if (failure.kind === "daily") {
+              daily++;
+              console.warn(`[llm] ${failure.message}, trying the next model`);
+              continue models;
+            }
+            const maxWait = groupConfig.budgetMs && groupConfig.budgetMs > 60000 ? 60 : 20;
+            const asked = failure.waitSeconds;
+            const wait = asked && Number.isFinite(asked) && asked > 0 && asked <= maxWait ? asked * 1000 : baseDelay * 2 ** attempt;
+            console.warn(`[llm] ${failure.message.slice(0, 160)}, ${attempt < retries ? `retrying in ${Math.round(wait / 1000)}s` : "trying the next model"}`);
+            if (attempt < retries) await sleep(candidate.config.retryDelayMs === 0 ? 0 : wait);
+          }
+        }
+      }
+    }
+    if (tried > 0 && daily === tried) throw new DailyLimitError(lastError);
+    throw new BusyError(lastError || "LLM request failed");
+  }
+
+  return {
+    specificationVersion: "v4",
+    provider: `twiggy.${config.provider}`,
+    modelId: config.model,
+    supportedUrls: {},
+    async doGenerate(options) {
+      const { result, model } = await start(options, (m, o) => m.doGenerate(o));
+      hooks.onUsage?.(model, result.usage.inputTokens.total ?? 0, result.usage.outputTokens.total ?? 0);
+      return result;
+    },
+    async doStream(options) {
+      const { result, model } = await start(options, (m, o) => m.doStream(o));
+      if (!hooks.onUsage) return result;
+      const stream = result.stream.pipeThrough(
+        new TransformStream<LanguageModelV4StreamPart, LanguageModelV4StreamPart>({
+          transform(part, controller) {
+            if (part.type === "finish") hooks.onUsage!(model, part.usage.inputTokens.total ?? 0, part.usage.outputTokens.total ?? 0);
+            controller.enqueue(part);
+          },
+        }),
+      );
+      return { ...result, stream };
+    },
+  };
+}
+
+/** Adds the hooks (pacing, token counting) to any AI SDK model, e.g. a test model. */
+export function instrumentModel(model: LanguageModelV4, hooks: ModelHooks): LanguageModelV4 {
+  const tap = (stream: ReadableStream<LanguageModelV4StreamPart>) =>
+    stream.pipeThrough(
+      new TransformStream<LanguageModelV4StreamPart, LanguageModelV4StreamPart>({
+        transform(part, controller) {
+          if (part.type === "finish") hooks.onUsage?.(model.modelId, part.usage.inputTokens.total ?? 0, part.usage.outputTokens.total ?? 0);
+          controller.enqueue(part);
+        },
+      }),
+    );
+  return {
+    specificationVersion: "v4",
+    provider: model.provider,
+    modelId: model.modelId,
+    supportedUrls: model.supportedUrls,
+    async doGenerate(options) {
+      await hooks.beforeCall?.(options);
+      const result = await model.doGenerate(options);
+      hooks.onUsage?.(model.modelId, result.usage.inputTokens.total ?? 0, result.usage.outputTokens.total ?? 0);
+      return result;
+    },
+    async doStream(options) {
+      await hooks.beforeCall?.(options);
+      const result = await model.doStream(options);
+      return { ...result, stream: tap(result.stream) };
+    },
+  };
+}
+
+/** Several hook sets as one (called in order). */
+export function combineHooks(...all: ModelHooks[]): ModelHooks {
+  return {
+    async beforeCall(options) {
+      for (const h of all) await h.beforeCall?.(options);
+    },
+    onUsage(model, input, output) {
+      for (const h of all) h.onUsage?.(model, input, output);
+    },
+  };
+}

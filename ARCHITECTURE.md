@@ -51,7 +51,7 @@ apps/api            Commerce API + MCP server (Express 5)
   src/seed          Dataset loader (normalises field-name variants in the dataset)
   src/db            schema.sql and the Db client (Postgres in production, PGlite in tests)
 apps/web            Genie UI (Next.js 16, React 19)
-packages/agent      Genie's agent loop, LLM client, confirmation gate, prompt
+packages/agent      Genie: AI SDK ToolLoopAgent, model setup, confirmation gate, prompt
 packages/evals      M6 eval runner: runs dataset intents and scores them
 data/               The Twiggy v1 dataset
 docs/decisions.md   Why things are built this way
@@ -132,14 +132,14 @@ Unsafe dishes are filtered out of search and menus, and `add_to_cart` and `place
 
 ## Genie, the agent
 
-Genie is a hand-written loop (`packages/agent/src/agent.ts`). Seen as a graph, it has two nodes and a guard:
+Genie is built on the **Vercel AI SDK**: a `ToolLoopAgent` (`packages/agent/src/agent.ts`) with the Twiggy MCP tools (through `@ai-sdk/mcp`) and our confirmation gate as its **tool-approval policy**. Seen as a graph, it has two nodes and a guard:
 
 ```mermaid
 flowchart LR
   start([User message]) --> model[Model step<br/>system prompt + history + tools]
   model -- text only --> done([Reply streamed to the user])
-  model -- tool call --> gate{Gate<br/>gate.ts}
-  gate -- blocked --> err[Tool error with instruction] --> model
+  model -- tool call --> gate{Tool approval<br/>gate.ts}
+  gate -- denied --> err[Denial with the reason] --> model
   gate -- allowed --> tool[MCP tool call<br/>as this user]
   tool --> compact[Slim the result<br/>for the model] --> model
 ```
@@ -147,7 +147,8 @@ flowchart LR
 - **One turn** = up to 8 model steps. Each step streams text and tool calls to the browser (the tool trace).
 - **Context**: the system prompt carries the user's profile and recent orders (so "my usual" works). History is trimmed to the last 40 messages, and old search and menu results are shortened, which keeps each call small enough for free-tier rate limits.
 - **Ask or act**: the prompt tells the model to act by default (search, pick the best fit, add it, preview) and to ask one short question, with 2 or 3 options, only when the request gives it nothing to search on ("order food") or refers to something it can't see ("make it two" with an empty cart). The confirmation before ordering is enforced by the gate, not left to the prompt.
-- **LLM client** (`llm.ts`): any OpenAI-compatible API. Retries busy and rate-limited calls (honouring Retry-After), tries fallback models, then a backup provider; a used-up daily quota skips straight to the next model.
+- **Model** (`model.ts`): AI SDK providers (`@ai-sdk/google` for Gemini, `@ai-sdk/groq`, or `@ai-sdk/openai-compatible`), wrapped as one model that retries busy and rate-limited calls (honouring Retry-After), tries fallback models, then a backup provider; a used-up daily quota skips straight to the next model.
+- **One tool at a time**, in the order the model asked, so `add_to_cart` finishes before `preview_order`.
 
 The web route `apps/web/app/api/chat/route.ts` runs one turn per request with the signed-in user's token and streams events as newline-delimited JSON. The browser renders the text, the tool trace, the preview ticket and the order card, and listens to `/api/orders/events` for live status.
 

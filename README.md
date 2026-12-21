@@ -57,6 +57,18 @@ Three pieces:
 | Genie web app (streaming chat, tool-call trace, live cart, live tracking) | `apps/web` | Done |
 | Evals (all 40 sample intents end to end) | `packages/evals` | Done |
 
+## Tech stack
+
+| Layer | Choice | Why |
+|---|---|---|
+| Genie web app | Next.js 16, React 19 | One app for the chat UI and the `/api/chat` route that runs the agent; deploys to Vercel as is |
+| Commerce API | Node, Express 5, TypeScript | REST and MCP served from one process, sharing one service layer |
+| Database | Postgres on Neon; PGlite (Postgres in WebAssembly) for local dev and tests | Transactions and row locks for the confirmation id; tests need no database setup |
+| MCP server | Official MCP TypeScript SDK: `McpServer`, Streamable HTTP, `requireBearerAuth`, zod schemas | Remote, per-user auth, typed input and output |
+| Agent | **Vercel AI SDK** (`ai` 7): `ToolLoopAgent` with `@ai-sdk/mcp` as the MCP client, `@ai-sdk/google` and `@ai-sdk/groq` providers | Made for Next.js; the confirmation gate plugs in as the agent's tool-approval policy, so it runs in code before every tool call (see [decisions.md](docs/decisions.md) §8) |
+| LLM | Gemini 3 Flash (`gemini-3.8-flash`), Groq `gpt-oss-120b` as backup | Gemini, Groq or any OpenAI-compatible API (OpenRouter, ...) by changing env vars |
+| Hosting | Render (API + MCP), Vercel (Genie), Neon (Postgres), GitHub Actions (CI + keep-alive) | |
+
 ## Quick start
 
 ```bash
@@ -165,10 +177,11 @@ Genie is Twiggy's own chat app. It uses the same 8 MCP tools as Claude or Cursor
 - **Streaming chat** with the replies appearing as they're written, and a **tool-call trace** under each reply: every call in plain words, expandable to its exact arguments.
 - **Live cart panel** that updates after every `add_to_cart`, and **live order tracking**: status changes are pushed from the API (server-sent events) into the chat and the side panel.
 - **Order preview ticket** with a "Yes, place order" button. Genie stops after `preview_order` and waits.
-- **Second confirmation gate, in the agent's code** (`packages/agent/src/gate.ts`): Genie may only send `place_order` when the user's latest message is an explicit yes given after the preview, with the preview's own confirmation id. Above ₹2,000 it needs two separate yeses. A model that tries to skip this gets `NEEDS_USER_YES` back and the trace shows the call as held. The server's confirmation id rule still applies underneath.
+- **Built on the Vercel AI SDK:** a `ToolLoopAgent` streams text and tool calls, and reaches the Twiggy tools through the AI SDK's MCP client (`@ai-sdk/mcp`) with the user's token.
+- **Second confirmation gate, in the agent's code** (`packages/agent/src/gate.ts`), plugged in as the agent's **tool-approval policy**: every tool call is checked before it runs. Genie may only run `place_order` when the user's latest message is an explicit yes given after the preview, with the preview's own confirmation id. Above ₹2,000 it needs two separate yeses. A model that tries to skip this gets the call denied with `NEEDS_USER_YES`, and the trace shows it as held. The server's confirmation id rule still applies underneath.
 - **Ask or act:** one clarifying question when there's nothing to search on ("something nice") or nothing to refer to ("make it two" with no cart). Otherwise it acts on sensible defaults.
 - **Try without an account:** the sign-in page can start a session with a demo profile (diet, allergies, city, budget).
-- **Model is a setting:** any OpenAI-compatible API with tool calling. Gemini (`gemini-3.8-flash`) by default, Groq or OpenRouter by changing `LLM_BASE_URL` and `LLM_MODEL`. When the model is busy (503), rate-limited (429) or slow, Genie retries once, tries `LLM_FALLBACK_MODELS`, and after about 40 seconds switches to a backup provider (`LLM_BACKUP_*`, for example Groq), so a busy Gemini doesn't stop an order. A used-up **daily** quota is not retried: Genie moves straight to the next model, since each has its own quota.
+- **Model is a setting:** Gemini (`gemini-3.8-flash`, through `@ai-sdk/google`) by default; Groq (`@ai-sdk/groq`) or any OpenAI-compatible API by changing `LLM_BASE_URL` and `LLM_MODEL` (the provider is picked from the URL, or set `LLM_PROVIDER`). When the model is busy (503), rate-limited (429) or slow, Genie retries once, tries `LLM_FALLBACK_MODELS`, and after about 40 seconds switches to a backup provider (`LLM_BACKUP_*`, for example Groq), so a busy Gemini doesn't stop an order. A used-up **daily** quota is not retried: Genie moves straight to the next model, since each has its own quota.
 
 ## Deployment
 

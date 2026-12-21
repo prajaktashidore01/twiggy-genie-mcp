@@ -48,16 +48,30 @@ Everything else has a sensible default, so it acts: quantity 1, the profile's ci
 
 The one thing it never decides alone is placing the order. That isn't left to the prompt: `packages/agent/src/gate.ts` only lets `place_order` through when the user's latest message is an explicit yes after the preview (two yeses above ₹2,000). Underneath, the server still demands the preview's confirmation id. So there are two independent locks, one in the agent and one in the API, and either one alone stops an unconfirmed order.
 
-## 8. Why a hand-written agent loop
+## 8. The agent framework: Vercel AI SDK, with the safety rules in our code
 
-The loop in `packages/agent/src/agent.ts` is about 150 lines: model, tool calls through MCP, gate, repeat. Writing it directly, instead of using a framework, keeps three things in our hands: the confirmation gate sits between the model and the tools, the same code runs in the web app and in the eval script, and any OpenAI-compatible model works by changing two settings.
+Genie first ran on a hand-written loop (about 150 lines). It moved to the **Vercel AI SDK** (`ai` 7) on 21 Dec, because the SDK now covers everything that loop did by hand:
+
+- `ToolLoopAgent` runs the model → tools → model cycle, streams text and tool calls, and stops after 8 steps.
+- `@ai-sdk/mcp` is the MCP client: it connects to `/mcp` over Streamable HTTP with the user's bearer token.
+- `@ai-sdk/google` handles Gemini 3's thought signatures itself (the bug in §9.2), and `@ai-sdk/groq` covers the backup provider.
+- The SDK has **tool approvals**: a policy that decides, before a tool runs, whether it may run. Our confirmation gate (`gate.ts`) is that policy. A denied `place_order` never reaches the server; the model gets the reason ("NEEDS_USER_YES: show the preview and ask") and recovers.
+
+What stays in our own code, on purpose:
+
+1. **The gate's rules.** Which message counts as a yes, which preview it answers, two yeses above ₹2,000: these are product rules, so they are ours and fully tested (`gate.test.ts`).
+2. **Busy free tiers.** `createModel()` wraps the providers as one AI SDK model: retry a 503/429 after the wait the provider asks for, then the fallback models, then the backup provider; a used-up daily quota skips straight to the next model.
+3. **Small requests.** Tool results are slimmed before the model sees them, and earlier turns' search results are shortened, so each call fits Groq's free per-minute limits.
+4. **One tool at a time** (`toolCallConcurrency: 1`): `add_to_cart` must finish before `preview_order`, or the preview could miss the item.
+
+The web app and the eval script call the same `runTurn()`, so the evals measure exactly what users get.
 
 ## 9. What broke with real models, and what changed
 
 Found on the first day with a real model (21 Dec):
 
 1. **404 on `gemini-2.5-flash`.** New Gemini keys can't use the 2.5 models. The default became `gemini-3.8-flash`, and the model is a setting.
-2. **400 "Function call is missing a thought_signature".** Gemini 3 signs each tool call and refuses the next request unless the signature comes back (`tool_calls[].extra_content.google.thought_signature`). The client now keeps it and sends it back, and uses Google's skip value when a different model takes over.
+2. **400 "Function call is missing a thought_signature".** Gemini 3 signs each tool call and refuses the next request unless the signature comes back. The hand-written client kept it and sent it back; since the move to the AI SDK (§8), `@ai-sdk/google` does this itself, and inserts Google's skip value when a signature is missing.
 3. **503 "high demand" for minutes at a time.** One provider isn't enough for a demo. Genie now retries once, tries other models, and after about 40 seconds switches to a backup provider (Groq).
 4. **429 rate limits after two or three orders.** Every step re-sent the whole history, and one search result was about 3,500 tokens. The model now gets slimmed results (top 5 restaurants, 3 dishes each, only the fields it needs: about 650 tokens), earlier turns' search results shrink to ids and names (about 170 tokens), and a 429 waits for the provider's Retry-After before retrying.
 

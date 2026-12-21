@@ -1,5 +1,18 @@
-export { runTurn, trimHistory, forProvider, type AgentEvent, type TurnInput, type TurnResult } from "./agent";
-export { checkToolCall, isExplicitYes, asksToCancel, lastPreview } from "./gate";
-export { DailyLimitError, parseWait, openAiCompatible, llmFromEnv, type ChatMessage, type Llm, type LlmConfig, type LlmResult, type ToolCall, type ToolSpec } from "./llm";
+export { runTurn, trimHistory, shortenEarlierTurns, type AgentEvent, type ChatMessage, type TurnInput, type TurnResult } from "./agent";
+export { checkToolCall, gateApproval, isExplicitYes, asksToCancel, lastPreview, messageText, toolOutputValue } from "./gate";
+export {
+  BusyError,
+  combineHooks,
+  instrumentModel,
+  DailyLimitError,
+  createModel,
+  modelConfigFromEnv,
+  parseWait,
+  providerModel,
+  providerOptionsFor,
+  type ModelConfig,
+  type ModelHooks,
+  type ProviderKind,
+} from "./model";
 export { systemPrompt, type Profile, type PastOrder } from "./prompt";
-export { cleanSchema, toToolSpecs, compactForModel, summarizeOldResult, connectTwiggy } from "./tools";
+export { cleanSchema, compactForModel, summarizeOldResult, connectTwiggy, twiggyTools, type TwiggyConnection, type ToolResult } from "./tools";

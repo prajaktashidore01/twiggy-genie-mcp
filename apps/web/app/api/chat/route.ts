@@ -1,7 +1,7 @@
 // POST /api/chat: runs one Genie turn and streams its events to the browser as
 // newline-delimited JSON. The user's own token is used for every MCP call, so the
 // agent can only see and order for that user.
-import { llmFromEnv, openAiCompatible, runTurn, type AgentEvent, type ChatMessage } from "@twiggy/agent";
+import { createModel, modelConfigFromEnv, runTurn, type AgentEvent, type ChatMessage } from "@twiggy/agent";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -18,9 +18,10 @@ export async function POST(request: Request) {
   if (!message) return Response.json({ error: "Type a message." }, { status: 400 });
   if (message.length > 1000) return Response.json({ error: "That message is too long." }, { status: 400 });
 
-  let llm;
+  let model;
   try {
-    llm = openAiCompatible(llmFromEnv());
+    // Vercel AI SDK model (Gemini / Groq) with retries, fallbacks and a backup provider.
+    model = createModel(modelConfigFromEnv());
   } catch (error) {
     return Response.json({ error: (error as Error).message }, { status: 500 });
   }
@@ -35,7 +36,7 @@ export async function POST(request: Request) {
           userText: message,
           token,
           mcpUrl: MCP_URL,
-          llm,
+          model,
           onEvent: send,
         });
         send({ type: "done", history: result.history, usage: result.usage });
@@ -44,7 +45,9 @@ export async function POST(request: Request) {
         // Full detail in the server log; the provider's own message in the chat, so problems
         // like a wrong model name or an exhausted quota are visible. Keys never appear in either.
         console.error("[chat] turn failed:", text);
-        const friendly = /LLM request failed/.test(text)
+        const friendly = /daily limit/i.test(text)
+          ? `The AI model has used up its free quota for today (${text}). Please try again later.`
+          : /LLM request failed/.test(text)
           ? `The AI model returned an error. ${text.replace("LLM request failed", "Details").slice(0, 400)}`
           : /UNAUTHORIZED|invalid_token|Profile request failed \(401\)/i.test(text)
             ? "Your session has expired. Sign in again."

@@ -5,7 +5,39 @@
 // is an explicit yes, given after the preview was shown. For orders above ₹2,000 it needs
 // two separate yeses after the preview (the "ask again" rule). A model that tries to skip
 // the question gets a NEEDS_USER_YES result instead of an order.
-import type { ChatMessage } from "./llm";
+//
+// It plugs into the Vercel AI SDK as the agent's tool-approval policy (`gateApproval`):
+// every tool call is checked before it runs, and a denial goes back to the model with
+// the reason, so it can recover (show the preview, ask the question).
+import type { ModelMessage } from "ai";
+
+export type ChatMessage = ModelMessage;
+
+/** The text of a user or assistant message (string content or text parts). */
+export function messageText(message: ModelMessage): string {
+  const content = message.content as unknown;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((p): p is { type: "text"; text: string } => p?.type === "text")
+    .map((p) => p.text)
+    .join(" ");
+}
+
+/** The value of a tool result part, whether it was stored as JSON or as text. */
+export function toolOutputValue(output: unknown): unknown {
+  const o = output as { type?: string; value?: unknown } | undefined;
+  if (!o) return undefined;
+  if (o.type === "json") return o.value;
+  if (o.type === "text" && typeof o.value === "string") {
+    try {
+      return JSON.parse(o.value);
+    } catch {
+      return o.value;
+    }
+  }
+  return undefined;
+}
 
 const NEGATIVE = /\b(no|nope|nah|not|don'?t|do not|wait|hold on|stop|cancel|change|swap|replace|remove|instead|but|add|make it|another|different|cheaper|less|more|nahi|mat|ruko)\b/i;
 const AFFIRMATIVE =
@@ -31,23 +63,18 @@ interface Preview {
 }
 
 /** The most recent successful preview_order result in the conversation. */
-export function lastPreview(messages: ChatMessage[]): Preview | null {
-  const names = new Map<string, string>();
-  for (const m of messages) {
-    if (m.role === "assistant") for (const call of m.tool_calls ?? []) names.set(call.id, call.function.name);
-  }
+export function lastPreview(messages: ModelMessage[]): Preview | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.role !== "tool") continue;
-    const name = m.name ?? names.get(m.tool_call_id);
-    if (name !== "preview_order") continue;
-    try {
-      const data = JSON.parse(m.content);
-      if (data.confirmation_id) {
+    const parts = m.content as { type: string; toolName?: string; output?: unknown }[];
+    for (let j = parts.length - 1; j >= 0; j--) {
+      const part = parts[j];
+      if (part.type !== "tool-result" || part.toolName !== "preview_order") continue;
+      const data = toolOutputValue(part.output) as { confirmation_id?: string; needs_acknowledgement?: string[] } | undefined;
+      if (data && typeof data === "object" && data.confirmation_id) {
         return { confirmationId: data.confirmation_id, needsAck: data.needs_acknowledgement ?? [], messageIndex: i };
       }
-    } catch {
-      /* not JSON: ignore */
     }
   }
   return null;
@@ -60,9 +87,8 @@ export interface GateDecision {
 }
 
 /** Decides whether the agent may send this tool call to the server right now. */
-export function checkToolCall(name: string, args: Record<string, unknown>, messages: ChatMessage[]): GateDecision {
-  const userMessages = messages.filter((m): m is Extract<ChatMessage, { role: "user" }> => m.role === "user");
-  const latestUser = userMessages.at(-1)?.content ?? "";
+export function checkToolCall(name: string, args: Record<string, unknown>, messages: ModelMessage[]): GateDecision {
+  const latestUser = messageText(messages.filter((m) => m.role === "user").at(-1) ?? { role: "user", content: "" });
 
   if (name === "cancel_order") {
     return asksToCancel(latestUser)
@@ -80,7 +106,7 @@ export function checkToolCall(name: string, args: Record<string, unknown>, messa
   }
   const yeses = messages
     .slice(preview.messageIndex + 1)
-    .filter((m) => m.role === "user" && isExplicitYes(m.content)).length;
+    .filter((m) => m.role === "user" && isExplicitYes(messageText(m))).length;
   if (!isExplicitYes(latestUser) || yeses === 0) {
     return {
       allowed: false,
@@ -98,3 +124,17 @@ export function checkToolCall(name: string, args: Record<string, unknown>, messa
   }
   return { allowed: true };
 }
+
+/**
+ * The gate as the AI SDK's tool-approval policy. Orders and cancellations that pass get an
+ * explicit "approved" record in the stream; blocked calls are denied with "CODE: reason",
+ * which the model receives instead of a tool result.
+ */
+export function gateApproval({ toolCall, messages }: { toolCall: { toolName: string; input: unknown }; messages: ModelMessage[] }) {
+  const decision = checkToolCall(toolCall.toolName, (toolCall.input ?? {}) as Record<string, unknown>, messages);
+  if (!decision.allowed) return { type: "denied" as const, reason: `${decision.code}: ${decision.message}` };
+  if (toolCall.toolName === "place_order") return { type: "approved" as const, reason: "The user said yes to this preview." };
+  if (toolCall.toolName === "cancel_order") return { type: "approved" as const, reason: "The user asked to cancel." };
+  return undefined;
+}
+

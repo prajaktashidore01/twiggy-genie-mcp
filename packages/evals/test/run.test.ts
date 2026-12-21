@@ -2,9 +2,10 @@
 // stand-in for the model. Tests the eval machinery, not model quality.
 import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
-import type { ChatMessage, Llm, LlmResult, ToolCall } from "@twiggy/agent";
+import { instrumentModel } from "@twiggy/agent";
+import { failingModel, promptText, ruleModel, toolOutputs, type ScriptedCall, type ScriptedStep } from "@twiggy/agent/testing";
 import { ANSWERS } from "../src/simulate";
-import { loadDishes, loadIntents, meteredLlm, report, runAll, startLocalApi, summarize, updateReadme } from "../src/run";
+import { loadDishes, loadIntents, metering, report, runAll, startLocalApi, summarize, updateReadme } from "../src/run";
 import type { ModelUsage } from "../src/prices";
 
 let api: Awaited<ReturnType<typeof startLocalApi>>;
@@ -15,51 +16,49 @@ after(async () => {
   await api.stop();
 });
 
-let n = 0;
-const call = (name: string, args: Record<string, unknown> = {}): ToolCall => ({ id: `t${++n}`, type: "function", function: { name, arguments: JSON.stringify(args) } });
-const reply = (content: string): Partial<LlmResult> => ({ content });
+const call = (name: string, args: Record<string, unknown> = {}): ScriptedCall => ({ name, args });
+const reply = (text: string): ScriptedStep => ({ text, usage: { input: 1000, output: 50 } });
+const act = (...calls: ScriptedCall[]): ScriptedStep => ({ calls, usage: { input: 1000, output: 50 } });
 
 /** A simple stand-in "model": search, add the first dish, preview, ask; place after a yes. */
-const fakeModel: Llm = {
-  async complete(messages: ChatMessage[]) {
-    const last = messages.at(-1)!;
-    const users = messages.filter((m) => m.role === "user").map((m) => (m as { content: string }).content);
-    const firstUser = users[0];
-    const tool = last.role === "tool" ? JSON.parse(last.content) : null;
-    const lastCall = [...messages].reverse().find((m) => m.role === "assistant" && m.tool_calls?.length) as { tool_calls: ToolCall[] } | undefined;
-    const lastName = lastCall?.tool_calls.at(-1)?.function.name;
-    const out = (p: Partial<LlmResult>): LlmResult => ({ content: p.content ?? "", toolCalls: p.toolCalls ?? [], usage: { promptTokens: 1000, completionTokens: 50 }, model: "fake-model" });
+const fakeModel = ruleModel((prompt) => {
+  const last = prompt.at(-1)!;
+  const users = prompt.filter((m) => m.role === "user").map(promptText);
+  const firstUser = users[0];
+  const outputs = toolOutputs(prompt);
+  const lastTool = last.role === "tool" ? outputs.at(-1) : undefined;
+  const tool = lastTool?.value;
 
-    if (last.role === "user") {
-      if (/something nice|make it two/i.test(last.content)) return out(reply("What would you like: dosa, paneer or noodles?"));
-      if (last.content === ANSWERS.yes || last.content === ANSWERS.secondYes) {
-        const preview = messages.filter((m) => m.role === "tool").map((m) => JSON.parse((m as { content: string }).content)).reverse().find((d) => d.confirmation_id);
-        if (preview.needs_acknowledgement?.includes("HIGH_VALUE") && last.content === ANSWERS.yes) return out(reply(`That's ₹${preview.total}, above ₹2,000. Confirm again?`));
-        return out({ toolCalls: [call("place_order", { confirmation_id: preview.confirmation_id, acknowledged: preview.needs_acknowledgement })] });
-      }
-      const maxPrice = /under (\d+)/.exec(firstUser)?.[1];
-      return out({ toolCalls: [call("search_restaurants", { ...(maxPrice ? { max_price: Number(maxPrice) } : {}), limit: 5 })] });
+  if (last.role === "user") {
+    const text = promptText(last);
+    if (/something nice|make it two/i.test(text)) return reply("What would you like: dosa, paneer or noodles?");
+    if (text === ANSWERS.yes || text === ANSWERS.secondYes) {
+      const preview = outputs.map((o) => o.value).reverse().find((d) => d?.confirmation_id);
+      if (preview.needs_acknowledgement?.includes("HIGH_VALUE") && text === ANSWERS.yes) return reply(`That's ₹${preview.total}, above ₹2,000. Confirm again?`);
+      return act(call("place_order", { confirmation_id: preview.confirmation_id, acknowledged: preview.needs_acknowledgement }));
     }
-    if (lastName === "search_restaurants") {
-      const qty = Number(/\b(\d+)\b/.exec(firstUser.replace(/under \d+|in \d+ minutes/g, ""))?.[1] ?? 1);
-      // Bulk orders take the priciest dish, so "10 of something" crosses ₹2,000 in the test.
-      const all = (tool.results ?? []).flatMap((r: { dishes: { dish_id: string; price: number }[] }) => r.dishes);
-      const dish = qty > 1 ? [...all].sort((a, b) => b.price - a.price)[0] : all[0];
-      if (!dish) return out(reply("Sorry, nothing fits that right now."));
-      return out({ toolCalls: [call("add_to_cart", { dish_id: dish.dish_id, quantity: Math.min(qty, 20) })] });
-    }
-    if (lastName === "add_to_cart") return tool.error ? out(reply(`Sorry: ${tool.error.message}`)) : out({ toolCalls: [call("preview_order")] });
-    if (lastName === "preview_order") return out(reply(`Total ₹${tool.total}. Shall I place it?`));
-    if (lastName === "place_order") return out(reply("Ordered!"));
-    return out(reply("OK."));
-  },
-};
+    const maxPrice = /under (\d+)/.exec(firstUser)?.[1];
+    return act(call("search_restaurants", { ...(maxPrice ? { max_price: Number(maxPrice) } : {}), limit: 5 }));
+  }
+  if (lastTool?.name === "search_restaurants") {
+    const qty = Number(/\b(\d+)\b/.exec(firstUser.replace(/under \d+|in \d+ minutes/g, ""))?.[1] ?? 1);
+    // Bulk orders take the priciest dish, so "10 of something" crosses ₹2,000 in the test.
+    const all = (tool.results ?? []).flatMap((r: { dishes: { dish_id: string; price: number }[] }) => r.dishes);
+    const dish = qty > 1 ? [...all].sort((a, b) => b.price - a.price)[0] : all[0];
+    if (!dish) return reply("Sorry, nothing fits that right now.");
+    return act(call("add_to_cart", { dish_id: dish.dish_id, quantity: Math.min(qty, 20) }));
+  }
+  if (lastTool?.name === "add_to_cart") return tool.error ? reply(`Sorry: ${tool.error.message}`) : act(call("preview_order"));
+  if (lastTool?.name === "preview_order") return reply(`Total ₹${tool.total}. Shall I place it?`);
+  if (lastTool?.name === "place_order") return reply("Ordered!");
+  return reply("OK.");
+});
 
 describe("runAll on real intents", () => {
   it("runs, scores and reports intents 1, 4, 5, 12 and 13", async () => {
     const usage = new Map<string, ModelUsage>();
     const intents = loadIntents().filter((i) => [1, 4, 5, 12, 13].includes(i.id));
-    const results = await runAll({ apiUrl: api.url, llm: meteredLlm(fakeModel, usage, "fake-model"), intents, dishes: loadDishes(), delayMs: 0 });
+    const results = await runAll({ apiUrl: api.url, model: instrumentModel(fakeModel, metering(usage)), intents, dishes: loadDishes(), delayMs: 0 });
     const byId = new Map(results.map((r) => [r.id, r]));
 
     // #1 spicy veg under 300: ordered after a yes, no violations
@@ -86,23 +85,21 @@ describe("runAll on real intents", () => {
 
 describe("pacing and provider errors", () => {
   it("waits instead of going over the tokens-per-minute budget", async () => {
-    const { pacedLlm } = await import("../src/run");
-    let calls = 0;
-    const inner: Llm = { async complete() { calls++; return { content: "ok", toolCalls: [], usage: { promptTokens: 0, completionTokens: 0 } }; } };
+    const { pacing } = await import("../src/run");
     const waits: string[] = [];
-    const llm = pacedLlm(inner, 50, (line) => waits.push(line));
-    const big: ChatMessage[] = [{ role: "user", content: "x".repeat(150) }]; // ~45 tokens
-    await llm.complete(big, []);
-    const second = llm.complete(big, []); // would exceed 50/minute: must wait
+    const hooks = pacing(50, (line) => waits.push(line));
+    const big = { prompt: [{ role: "user", content: [{ type: "text", text: "x".repeat(150) }] }] } as never; // ~45 tokens
+    await hooks.beforeCall!(big);
+    let second = false;
+    void Promise.resolve(hooks.beforeCall!(big)).then(() => (second = true)); // would exceed 50/minute: must wait
     await new Promise((r) => setTimeout(r, 50));
-    assert.equal(calls, 1, "the second call is held back");
+    assert.equal(second, false, "the second call is held back");
     assert.match(waits[0] ?? "", /pacing: waiting/);
-    void second.catch(() => {});
   });
 
   it("reports intents stopped by provider errors separately", async () => {
-    const failing: Llm = { async complete() { throw new Error("LLM request failed (429) for m: rate limit"); } };
-    const results = await runAll({ apiUrl: api.url, llm: failing, intents: loadIntents().filter((i) => i.id === 1), dishes: loadDishes(), delayMs: 0 });
+    const failing = failingModel("LLM request failed (429) for m: rate limit");
+    const results = await runAll({ apiUrl: api.url, model: failing, intents: loadIntents().filter((i) => i.id === 1), dishes: loadDishes(), delayMs: 0 });
     assert.equal(results[0].score.success, false);
     assert.ok(results[0].error);
     const s = summarize(results, new Map(), "m");

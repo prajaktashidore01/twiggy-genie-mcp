@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@twiggy/agent": "*"
+    "@twiggy/agent": "*",
+    "ai": "^7.1.16"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

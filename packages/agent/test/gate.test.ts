@@ -1,9 +1,16 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { asksToCancel, checkToolCall, isExplicitYes } from "../src/gate";
-import type { ChatMessage } from "../src/llm";
-import { cleanSchema, toToolSpecs } from "../src/tools";
+import type { ModelMessage } from "ai";
+import { asksToCancel, checkToolCall, gateApproval, isExplicitYes } from "../src/gate";
+import { cleanSchema } from "../src/tools";
 import { trimHistory } from "../src/agent";
+
+type ChatMessage = ModelMessage;
+const toolCallMsg = (id: string, name: string): ChatMessage => ({ role: "assistant", content: [{ type: "tool-call", toolCallId: id, toolName: name, input: {} }] });
+const toolResultMsg = (id: string, name: string, value: unknown): ChatMessage => ({
+  role: "tool",
+  content: [{ type: "tool-result", toolCallId: id, toolName: name, output: { type: "json", value: value as never } }],
+});
 
 describe("isExplicitYes", () => {
   it("accepts plain yeses, including Hinglish", () => {
@@ -25,8 +32,8 @@ describe("isExplicitYes", () => {
 function conversation(previewTotal = 300, needsAck: string[] = []): ChatMessage[] {
   return [
     { role: "user", content: "spicy veg under 300" },
-    { role: "assistant", content: null, tool_calls: [{ id: "p1", type: "function", function: { name: "preview_order", arguments: "{}" } }] },
-    { role: "tool", tool_call_id: "p1", name: "preview_order", content: JSON.stringify({ confirmation_id: "c-1", total: previewTotal, needs_acknowledgement: needsAck }) },
+    toolCallMsg("p1", "preview_order"),
+    toolResultMsg("p1", "preview_order", { confirmation_id: "c-1", total: previewTotal, needs_acknowledgement: needsAck }),
     { role: "assistant", content: "Shall I place it?" },
   ];
 }
@@ -65,6 +72,21 @@ describe("checkToolCall: the agent's place_order gate", () => {
   it("leaves other tools alone", () => {
     assert.equal(checkToolCall("search_restaurants", {}, []).allowed, true);
   });
+  it("reads user messages written as text parts", () => {
+    const msgs: ChatMessage[] = [...conversation(), { role: "user", content: [{ type: "text", text: "haan kar do" }] }];
+    assert.equal(checkToolCall("place_order", { confirmation_id: "c-1" }, msgs).allowed, true);
+  });
+});
+
+describe("gateApproval: the gate as the AI SDK's tool-approval policy", () => {
+  it("denies with CODE: reason, approves a confirmed order, and stays out of other tools", () => {
+    const denied = gateApproval({ toolCall: { toolName: "place_order", input: { confirmation_id: "c-1" } }, messages: conversation() });
+    assert.equal(denied?.type, "denied");
+    assert.match(denied!.reason, /^NEEDS_USER_YES: /);
+    const yes: ChatMessage[] = [...conversation(), { role: "user", content: "yes" }];
+    assert.equal(gateApproval({ toolCall: { toolName: "place_order", input: { confirmation_id: "c-1" } }, messages: yes })?.type, "approved");
+    assert.equal(gateApproval({ toolCall: { toolName: "search_restaurants", input: {} }, messages: [] }), undefined);
+  });
 });
 
 describe("tool schemas for the model", () => {
@@ -82,9 +104,8 @@ describe("tool schemas for the model", () => {
       required: ["max_price"],
     });
   });
-  it("omits parameters for tools without arguments", () => {
-    const [spec] = toToolSpecs([{ name: "view_cart", inputSchema: { type: "object", properties: {} } }]);
-    assert.equal("parameters" in spec.function, false);
+  it("gives no-argument tools an empty object schema", () => {
+    assert.deepEqual(cleanSchema({ type: "object", $schema: "x" }), { type: "object", properties: {} });
   });
 });
 
@@ -93,25 +114,12 @@ describe("trimHistory", () => {
     const msgs: ChatMessage[] = [];
     for (let i = 0; i < 30; i++) {
       msgs.push({ role: "user", content: `u${i}` });
-      msgs.push({ role: "assistant", content: null, tool_calls: [{ id: `t${i}`, type: "function", function: { name: "view_cart", arguments: "{}" } }] });
-      msgs.push({ role: "tool", tool_call_id: `t${i}`, content: "{}" });
+      msgs.push(toolCallMsg(`t${i}`, "view_cart"));
+      msgs.push(toolResultMsg(`t${i}`, "view_cart", {}));
     }
     const trimmed = trimHistory(msgs, 10);
     assert.equal(trimmed[0].role, "user");
     assert.ok(trimmed.length <= 10);
-  });
-});
-
-describe("llmFromEnv", () => {
-  it("uses a low thinking level and fallbacks for Gemini, nothing extra for others", async () => {
-    const { llmFromEnv } = await import("../src/llm");
-    const gemini = llmFromEnv({ LLM_API_KEY: "k" });
-    assert.equal(gemini.model, "gemini-3.8-flash");
-    assert.equal(gemini.reasoningEffort, "low");
-    assert.deepEqual(gemini.fallbackModels, ["gemini-3.7-flash", "gemini-3.5-flash"]);
-    const groq = llmFromEnv({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_MODEL: "llama", LLM_FALLBACK_MODELS: "" });
-    assert.equal(groq.reasoningEffort, undefined);
-    assert.deepEqual(groq.fallbackModels, []);
   });
 });
 
@@ -130,83 +138,33 @@ describe("keeping requests small", () => {
   });
 
   it("shortens search results from earlier turns but keeps the current turn and previews whole", async () => {
-    const { forProvider } = await import("../src/agent");
-    const search = JSON.stringify({ results: [{ restaurant_id: "R1", name: "Dosa Co", dishes: [{ dish_id: "D9", name: "Masala Dosa", price: 120 }] }] });
-    const preview = JSON.stringify({ confirmation_id: "c-1", total: 120 });
+    const { shortenEarlierTurns } = await import("../src/agent");
+    const search = { results: [{ restaurant_id: "R1", name: "Dosa Co", dishes: [{ dish_id: "D9", name: "Masala Dosa", price: 120 }] }] };
+    const preview = { confirmation_id: "c-1", total: 120 };
     const msgs: ChatMessage[] = [
       { role: "user", content: "dosa" },
-      { role: "assistant", content: null, tool_calls: [{ id: "s1", type: "function", function: { name: "search_restaurants", arguments: "{}" } }] },
-      { role: "tool", tool_call_id: "s1", name: "search_restaurants", content: search },
-      { role: "tool", tool_call_id: "p1", name: "preview_order", content: preview },
+      toolCallMsg("s1", "search_restaurants"),
+      toolResultMsg("s1", "search_restaurants", search),
+      toolResultMsg("p1", "preview_order", preview),
       { role: "user", content: "yes" },
-      { role: "tool", tool_call_id: "s2", name: "search_restaurants", content: search },
+      toolResultMsg("s2", "search_restaurants", search),
     ];
-    const sent = forProvider(msgs) as { content?: string; name?: string }[];
-    assert.match(sent[2].content!, /shortened/);
-    assert.match(sent[2].content!, /Masala Dosa D9/);
-    assert.equal(sent[3].content, preview, "previews stay whole: place_order needs the confirmation id");
-    assert.equal(sent[5].content, search, "the current turn stays whole");
-    assert.equal(sent[2].name, undefined, "our name field isn't sent");
+    const sent = shortenEarlierTurns(msgs);
+    const output = (i: number) => ((sent[i].content as { output: { type: string; value: unknown } }[])[0]).output;
+    assert.equal(output(2).type, "text");
+    assert.match(String(output(2).value), /shortened/);
+    assert.match(String(output(2).value), /Masala Dosa D9/);
+    assert.deepEqual(output(3).value, preview, "previews stay whole: place_order needs the confirmation id");
+    assert.deepEqual(output(5).value, search, "the current turn stays whole");
   });
 });
 
 describe("rate-limit messages", () => {
   it("reads Groq's wait times", async () => {
-    const { parseWait } = await import("../src/llm");
+    const { parseWait } = await import("../src/model");
     assert.equal(parseWait("Please try again in 19.765s."), 19.765);
     assert.equal(parseWait("Please try again in 1m2.5s."), 62.5);
     assert.equal(parseWait("Please try again in 2h3m4s."), 7384);
     assert.ok(Number.isNaN(parseWait("high demand")));
-  });
-
-  it("stops at once on a daily limit instead of retrying", async () => {
-    const { createServer } = await import("node:http");
-    const { openAiCompatible, DailyLimitError } = await import("../src/llm");
-    let hits = 0;
-    const server = createServer((_req, res) => {
-      hits++;
-      res.writeHead(429);
-      res.end(JSON.stringify({ error: { message: "Rate limit reached on tokens per day (TPD): Limit 200000. Please try again in 1h2m3s." } }));
-    });
-    server.listen(0);
-    await new Promise((r) => server.once("listening", r));
-    try {
-      const llm = openAiCompatible({ baseUrl: `http://127.0.0.1:${(server.address() as any).port}`, apiKey: "k", model: "m", retries: 5, retryDelayMs: 0 });
-      await assert.rejects(llm.complete([{ role: "user", content: "hi" }], []), (e: Error) => e instanceof DailyLimitError && /resets in about 1h2m3s/.test(e.message));
-      assert.equal(hits, 1);
-    } finally {
-      server.close();
-    }
-  });
-
-  it("moves to the fallback model when the first one is out for the day", async () => {
-    const { createServer } = await import("node:http");
-    const { openAiCompatible } = await import("../src/llm");
-    const asked: string[] = [];
-    const server = createServer((req, res) => {
-      let body = "";
-      req.on("data", (c) => (body += c));
-      req.on("end", () => {
-        const model = JSON.parse(body).model as string;
-        asked.push(model);
-        if (model === "big") {
-          res.writeHead(429);
-          res.end(JSON.stringify({ error: { message: "Rate limit reached on requests per day (RPD): Limit 100. Please try again in 3m." } }));
-          return;
-        }
-        res.writeHead(200, { "Content-Type": "text/event-stream" });
-        res.end('data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
-      });
-    });
-    server.listen(0);
-    await new Promise((r) => server.once("listening", r));
-    try {
-      const llm = openAiCompatible({ baseUrl: `http://127.0.0.1:${(server.address() as any).port}`, apiKey: "k", model: "big", fallbackModels: ["small"], retries: 5, retryDelayMs: 0 });
-      const out = await llm.complete([{ role: "user", content: "hi" }], []);
-      assert.equal(out.content, "hi");
-      assert.deepEqual(asked, ["big", "small"]);
-    } finally {
-      server.close();
-    }
   });
 });

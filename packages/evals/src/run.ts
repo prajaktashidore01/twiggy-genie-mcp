@@ -14,7 +14,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { llmFromEnv, openAiCompatible, runTurn, type ChatMessage, type Llm } from "@twiggy/agent";
+import { combineHooks, createModel, modelConfigFromEnv, runTurn, type ChatMessage, type ModelHooks } from "@twiggy/agent";
+import type { LanguageModel } from "ai";
 import { score, type DatasetDish, type Intent, type PlacedOrder, type Score, type TurnRecord } from "./checks";
 import { estimateCost, type ModelUsage } from "./prices";
 import { nextUserMessage } from "./simulate";
@@ -35,7 +36,8 @@ export interface IntentResult {
 
 export interface RunOptions {
   apiUrl: string;
-  llm: Llm;
+  /** Any AI SDK model: createModel() from the LLM_* settings, or a test model. */
+  model: LanguageModel;
   intents: Intent[];
   dishes: Map<string, DatasetDish>;
   maxTurns?: number;
@@ -53,7 +55,7 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 
 /** Runs one intent as a short conversation with the scripted user, then scores it. */
 export async function runIntent(intent: Intent, options: RunOptions): Promise<IntentResult> {
-  const { apiUrl, llm, maxTurns = 5 } = options;
+  const { apiUrl, model, maxTurns = 5 } = options;
   const { token } = await json<{ token: string }>(`${apiUrl}/api/eval/token`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -69,7 +71,7 @@ export async function runIntent(intent: Intent, options: RunOptions): Promise<In
     if (!userText) break;
     const t0 = Date.now();
     try {
-      const result = await runTurn({ history, userText, token, mcpUrl: `${apiUrl}/mcp`, llm });
+      const result = await runTurn({ history, userText, token, mcpUrl: `${apiUrl}/mcp`, model });
       history = result.history;
       turns.push({ user: userText, reply: result.reply, toolCalls: result.toolCalls, ms: Date.now() - t0 });
     } catch (e) {
@@ -112,11 +114,12 @@ export async function runAll(options: RunOptions): Promise<IntentResult[]> {
 }
 
 /**
- * Keeps requests under a tokens-per-minute budget (free tiers allow only a few thousand),
- * waiting before a call instead of hitting 429s. Input size is estimated from the
- * request text, then corrected with the real usage the provider reports.
+ * Keeps requests under a tokens-per-minute and requests-per-minute budget (free tiers allow
+ * only a few thousand tokens), waiting before a call instead of hitting 429s. Input size is
+ * estimated from the request, then corrected with the real usage the provider reports.
+ * Plugs into the model as an AI SDK hook (see createModel).
  */
-export function pacedLlm(inner: Llm, tokensPerMinute: number, log?: (line: string) => void, requestsPerMinute = 8): Llm {
+export function pacing(tokensPerMinute: number, log?: (line: string) => void, requestsPerMinute = 8): ModelHooks {
   const window: { at: number; tokens: number }[] = [];
   const used = () => {
     const cutoff = Date.now() - 60_000;
@@ -124,34 +127,31 @@ export function pacedLlm(inner: Llm, tokensPerMinute: number, log?: (line: strin
     return window.reduce((n, w) => n + w.tokens, 0);
   };
   return {
-    async complete(messages, tools, onText) {
-      const estimate = Math.ceil((JSON.stringify(messages).length + JSON.stringify(tools).length) / 3.6);
+    async beforeCall(options) {
+      const estimate = Math.ceil((JSON.stringify(options.prompt ?? []).length + JSON.stringify(options.tools ?? []).length) / 3.6);
       while (window.length && (used() + estimate > tokensPerMinute || window.length >= requestsPerMinute)) {
         const wait = Math.max(500, window[0].at + 60_000 - Date.now());
         log?.(`   (pacing: waiting ${Math.ceil(wait / 1000)}s to stay under ${tokensPerMinute.toLocaleString("en-US")} tokens and ${requestsPerMinute} requests a minute)`);
         await sleep(wait);
       }
-      const entry = { at: Date.now(), tokens: estimate };
-      window.push(entry);
-      const out = await inner.complete(messages, tools, onText);
-      if (out.usage.promptTokens) entry.tokens = out.usage.promptTokens + out.usage.completionTokens;
-      return out;
+      window.push({ at: Date.now(), tokens: estimate });
+    },
+    onUsage(_model, input, output) {
+      const last = window.at(-1);
+      if (last && input) last.tokens = input + output;
     },
   };
 }
 
-/** Wraps a model to count tokens per model name (main, fallback or backup). */
-export function meteredLlm(inner: Llm, usage: Map<string, ModelUsage>, defaultModel: string): Llm {
+/** Counts tokens and calls per model name (main, fallback or backup). */
+export function metering(usage: Map<string, ModelUsage>): ModelHooks {
   return {
-    async complete(messages, tools, onText) {
-      const out = await inner.complete(messages, tools, onText);
-      const model = out.model ?? defaultModel;
+    onUsage(model, input, output) {
       const u = usage.get(model) ?? { promptTokens: 0, completionTokens: 0, calls: 0 };
-      u.promptTokens += out.usage.promptTokens;
-      u.completionTokens += out.usage.completionTokens;
+      u.promptTokens += input;
+      u.completionTokens += output;
       u.calls += 1;
       usage.set(model, u);
-      return out;
     },
   };
 }
@@ -334,7 +334,7 @@ async function main() {
   }
   // Evals use one model and wait out rate limits patiently, so results are comparable and
   // a busy free tier doesn't show up as agent failures. EVAL_USE_FALLBACKS=1 keeps the chain.
-  const base = llmFromEnv();
+  const base = modelConfigFromEnv();
   const useFallbacks = process.env.EVAL_USE_FALLBACKS === "1";
   const config = {
     ...base,
@@ -347,7 +347,7 @@ async function main() {
   const usage = new Map<string, ModelUsage>();
   const tpm = Number(arg("tpm") ?? 6000);
   const log = (line: string) => console.log(line);
-  const llm = meteredLlm(pacedLlm(openAiCompatible(config), tpm, log, Number(arg("rpm") ?? 8)), usage, config.model);
+  const model = createModel(config, combineHooks(pacing(tpm, log, Number(arg("rpm") ?? 8)), metering(usage)));
   const models = [config.model, ...(config.fallbackModels ?? []), config.backup ? `backup ${config.backup.model}` : ""].filter(Boolean).join(", ");
 
   let intents = loadIntents();
@@ -364,7 +364,7 @@ async function main() {
   try {
     const results = await runAll({
       apiUrl,
-      llm,
+      model,
       intents,
       dishes: loadDishes(),
       maxTurns: Number(arg("max-turns") ?? 5),
