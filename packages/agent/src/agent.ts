@@ -30,6 +30,8 @@ export interface TurnInput {
   onEvent?: (event: AgentEvent) => void;
   maxSteps?: number;
   now?: Date;
+  /** Stops the turn (model calls and tools) when aborted, e.g. a deadline before the host's limit. */
+  signal?: AbortSignal;
 }
 
 export interface TurnResult {
@@ -81,7 +83,9 @@ function summarize(name: string, ok: boolean, data: Record<string, unknown>): st
     case "search_restaurants": {
       const results = (data.results as { matching_dishes: unknown[] }[]) ?? [];
       const dishes = results.reduce((n, r) => n + r.matching_dishes.length, 0);
-      return `${results.length} restaurants, ${dishes} dishes shown${data.hidden_for_your_diet_or_allergies ? `, ${data.hidden_for_your_diet_or_allergies} hidden for diet/allergies` : ""}`;
+      const n = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+      if (!results.length) return `nothing found${data.try_without ? ", with hints on what to relax" : ""}`;
+      return `${n(results.length, "restaurant")}, ${dishes} ${dishes === 1 ? "dish" : "dishes"} shown${data.hidden_for_your_diet_or_allergies ? `, ${data.hidden_for_your_diet_or_allergies} hidden for diet/allergies` : ""}`;
     }
     case "get_menu":
       return `${(data.restaurant as { name?: string })?.name ?? "menu"}: ${(data.dishes as unknown[])?.length ?? 0} dishes`;
@@ -148,7 +152,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   });
 
   try {
-    const stream = await agent.stream({ messages: shortenEarlierTurns(messages) });
+    const stream = await agent.stream({ messages: shortenEarlierTurns(messages), abortSignal: input.signal });
     let streamedText = false;
     let stepStarted = false;
     let stepText = "";

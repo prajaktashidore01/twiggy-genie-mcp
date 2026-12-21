@@ -94,9 +94,10 @@ export function modelConfigFromEnv(env: Record<string, string | undefined> = pro
     fallbackModels: list(env.LLM_FALLBACK_MODELS, provider === "google" ? "gemini-3.7-flash,gemini-3.5-flash" : ""),
     temperature: env.LLM_TEMPERATURE ? Number(env.LLM_TEMPERATURE) : 0.2,
     reasoningEffort: ((env.LLM_REASONING_EFFORT ?? (provider === "google" ? "low" : "")) || undefined) as ModelConfig["reasoningEffort"],
-    timeoutMs: env.LLM_TIMEOUT_MS ? Number(env.LLM_TIMEOUT_MS) : 20000,
+    // Fits Vercel's 60 s limit: about 25 s on the main provider, then about 20 s on the backup.
+    timeoutMs: env.LLM_TIMEOUT_MS ? Number(env.LLM_TIMEOUT_MS) : 15000,
     retries: env.LLM_RETRIES ? Number(env.LLM_RETRIES) : 1,
-    budgetMs: env.LLM_BUDGET_MS ? Number(env.LLM_BUDGET_MS) : 40000,
+    budgetMs: env.LLM_BUDGET_MS ? Number(env.LLM_BUDGET_MS) : 25000,
     maxTokens: env.LLM_MAX_TOKENS ? Number(env.LLM_MAX_TOKENS) : 800,
     backup: backupFromEnv(env),
   };
@@ -116,9 +117,9 @@ function backupFromEnv(env: Record<string, string | undefined>): ModelConfig | u
     fallbackModels: list(env.LLM_BACKUP_FALLBACK_MODELS),
     temperature: env.LLM_TEMPERATURE ? Number(env.LLM_TEMPERATURE) : 0.2,
     reasoningEffort: (env.LLM_BACKUP_REASONING_EFFORT || undefined) as ModelConfig["reasoningEffort"],
-    timeoutMs: 20000,
+    timeoutMs: 15000,
     retries: 1,
-    budgetMs: 40000,
+    budgetMs: 20000,
     maxTokens: env.LLM_MAX_TOKENS ? Number(env.LLM_MAX_TOKENS) : 800,
   };
 }

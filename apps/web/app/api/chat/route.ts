@@ -6,6 +6,10 @@ import { createModel, modelConfigFromEnv, runTurn, type AgentEvent, type ChatMes
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+// Give up a few seconds before Vercel's limit, so the user gets a clear message instead of a
+// dropped connection.
+const TURN_DEADLINE_MS = (maxDuration - 5) * 1000;
+
 const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000").replace(/\/$/, "");
 const MCP_URL = process.env.MCP_URL || `${API_URL}/mcp`;
 
@@ -30,6 +34,7 @@ export async function POST(request: Request) {
   const stream = new ReadableStream({
     async start(controller) {
       const send = (event: AgentEvent | Record<string, unknown>) => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+      const deadline = AbortSignal.timeout(TURN_DEADLINE_MS);
       try {
         const result = await runTurn({
           history: Array.isArray(body?.history) ? body!.history : [],
@@ -38,6 +43,7 @@ export async function POST(request: Request) {
           mcpUrl: MCP_URL,
           model,
           onEvent: send,
+          signal: deadline,
         });
         send({ type: "done", history: result.history, usage: result.usage });
       } catch (error) {
@@ -45,7 +51,9 @@ export async function POST(request: Request) {
         // Full detail in the server log; the provider's own message in the chat, so problems
         // like a wrong model name or an exhausted quota are visible. Keys never appear in either.
         console.error("[chat] turn failed:", text);
-        const friendly = /daily limit/i.test(text)
+        const friendly = deadline.aborted
+          ? "The AI service is very busy and Genie ran out of time on this one. Nothing was ordered: please send your message again."
+          : /daily limit/i.test(text)
           ? `The AI model has used up its free quota for today (${text}). Please try again later.`
           : /LLM request failed/.test(text)
           ? `The AI model returned an error. ${text.replace("LLM request failed", "Details").slice(0, 400)}`

@@ -116,7 +116,7 @@ function slimDish(d: Row): Row {
     jain: d.jain_friendly === true ? true : undefined,
     allergens: d.allergens,
     eta: d.eta_minutes,
-    rating: d.rating,
+    dish_rating: d.rating,
     not_allowed: d.not_allowed_because,
   }) as Row;
 }
@@ -136,7 +136,7 @@ export function compactForModel(name: string, data: Row): unknown {
         restaurant_id: r.restaurant_id,
         name: r.name,
         cuisines: r.cuisines,
-        rating: r.rating,
+        restaurant_rating: r.rating,
         eta: r.eta_minutes,
         closed: r.is_open === false ? true : undefined,
         dishes: ((r.matching_dishes as Row[]) ?? []).slice(0, DISHES_PER_RESTAURANT_FOR_MODEL).map(slimDish),
@@ -155,7 +155,7 @@ export function compactForModel(name: string, data: Row): unknown {
   if (name === "get_menu" && Array.isArray(data.dishes)) {
     const r = (data.restaurant ?? {}) as Row;
     return prune({
-      restaurant: prune({ restaurant_id: r.restaurant_id, name: r.name, rating: r.rating, eta: r.eta_minutes, open: r.is_open, closed_reason: r.closed_reason, about: r.about }),
+      restaurant: prune({ restaurant_id: r.restaurant_id, name: r.name, restaurant_rating: r.rating, eta: r.eta_minutes, open: r.is_open, closed_reason: r.closed_reason, about: r.about }),
       dishes: (data.dishes as Row[]).map(slimDish),
       hidden_for_diet_or_allergies: data.hidden_for_your_diet_or_allergies,
     });

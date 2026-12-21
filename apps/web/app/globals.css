@@ -872,3 +872,28 @@ textarea {
   font-size: 0.75rem;
   color: var(--ink-soft);
 }
+
+/* ---- Tables in Genie's replies (comparisons) ---- */
+.prose .table-wrap {
+  overflow-x: auto;
+  margin: 0.5rem 0;
+}
+.prose table {
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  min-width: 100%;
+}
+.prose th,
+.prose td {
+  text-align: left;
+  padding: 0.35rem 0.6rem;
+  border-bottom: 1px solid var(--leaf-pale);
+  white-space: nowrap;
+}
+.prose th {
+  font-weight: 700;
+  border-bottom: 2px solid var(--ink);
+}
+.prose tbody tr:nth-child(even) {
+  background: var(--leaf-wash);
+}

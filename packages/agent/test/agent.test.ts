@@ -229,6 +229,22 @@ describe("runTurn", () => {
     assert.equal((await orders(hostToken)).length, 1);
   });
 
+  it("stops the turn when its deadline passes, without ordering", async () => {
+    const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const controller = new AbortController();
+    const slow = scripted([
+      () => {
+        controller.abort(); // the deadline passes while the model is "thinking"
+        return { calls: [call("add_to_cart", { dish_id: "D001", quantity: 1 })] };
+      },
+      () => ({ calls: [call("preview_order")] }),
+      () => ({ text: "Shall I place it?" }),
+    ]);
+    await assert.rejects(runTurn({ history: [], userText: "paneer", token, mcpUrl: `${h.url}/mcp`, model: slow, signal: controller.signal }));
+    assert.ok(slow.calls < 3, "no more model calls after the deadline");
+    assert.equal((await orders(token)).length, 0);
+  });
+
   it("the server still refuses an allergen even if the model asks for it", async () => {
     const token = await h.evalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
     const turn = await runTurn({

@@ -146,7 +146,7 @@ describe("keeping requests small", () => {
     assert.equal(out.more_restaurants, 3);
     assert.equal(out.results[0].dishes.length, 3);
     assert.equal(out.results[0].more_dishes, 6);
-    assert.deepEqual(Object.keys(out.results[0].dishes[0]).sort(), ["dish_id", "eta", "name", "price", "rating", "spice", "type"]);
+    assert.deepEqual(Object.keys(out.results[0].dishes[0]).sort(), ["dish_id", "dish_rating", "eta", "name", "price", "spice", "type"]);
     assert.equal("your_profile" in out, false);
   });
 
@@ -219,8 +219,10 @@ describe("Hinglish (bonus)", () => {
   it("tells Genie to reply in Hinglish, with the same yes rule", async () => {
     const { systemPrompt } = await import("../src/prompt");
     const prompt = systemPrompt({ name: "A", email: "a@x", address: "x", diet: "veg", allergens: [], city: "Pune", budget: 400 } as never);
-    assert.match(prompt, /reply in natural Hinglish/);
+    assert.match(prompt, /natural Hinglish in Latin letters/);
     assert.match(prompt, /"haan", "kar do"/);
+    assert.match(prompt, /match the user's LATEST message/);
+    assert.match(prompt, /Devanagari only if the user writes in Devanagari/);
   });
 });
 
@@ -242,6 +244,24 @@ describe("meal time and weather in the prompt (bonus)", () => {
     const prompt = systemPrompt(profile, [], new Date(), { meal_time: "lunch", local_time: "13:00", weather: null });
     assert.match(prompt, /Meal time: lunch/);
     assert.doesNotMatch(prompt, /Weather:/);
+  });
+});
+
+describe("comparisons and turned-down previews", () => {
+  it("asks for a real table with separate ratings, and a clean cart after a no", async () => {
+    const { systemPrompt } = await import("../src/prompt");
+    const prompt = systemPrompt({ name: "A", email: "a@x", address: "x", diet: "veg", allergens: [], city: "Pune", budget: 400 } as never);
+    assert.match(prompt, /\| Restaurant \| Dish \| Price \| Dish rating \| Restaurant rating \| ETA \|/);
+    assert.match(prompt, /Sort by price, lowest first/);
+    assert.match(prompt, /Never leave a rejected dish in the cart/);
+  });
+  it("the model sees restaurant_rating and dish_rating, not two fields called rating", async () => {
+    const { compactForModel } = await import("../src/tools");
+    const out = compactForModel("search_restaurants", {
+      results: [{ restaurant_id: "R1", name: "A", rating: 4.4, eta_minutes: 30, matching_dishes: [{ dish_id: "D1", name: "Pav Bhaji", price: 92, rating: 4.8 }], matching_dish_count: 1 }],
+    }) as { results: { restaurant_rating: number; dishes: { dish_rating: number }[] }[] };
+    assert.equal(out.results[0].restaurant_rating, 4.4);
+    assert.equal(out.results[0].dishes[0].dish_rating, 4.8);
   });
 });
 
