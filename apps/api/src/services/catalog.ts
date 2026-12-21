@@ -48,8 +48,8 @@ export function publicDish(dish: Dish, user: User, restaurant: Restaurant) {
     jain_friendly: dish.jain_friendly,
     spice_level: dish.spice_level,
     allergens: dishAllergens(dish),
-    category: dish.category,
-    cuisine: dish.cuisine,
+    // The dataset only has cuisine per restaurant, so dishes inherit it.
+    cuisine: dish.cuisine || restaurant.cuisines[0] || "",
     rating: dish.rating,
     prep_minutes: dish.prep_minutes,
     eta_minutes: eta.totalMinutes,
@@ -67,7 +67,6 @@ export function publicRestaurant(restaurant: Restaurant, user: User, prepMinutes
     restaurant_id: restaurant.id,
     name: restaurant.name,
     city: restaurant.city,
-    area: restaurant.area,
     cuisines: restaurant.cuisines,
     rating: restaurant.rating,
     pure_veg: restaurant.pure_veg,

@@ -39,6 +39,11 @@ describe("MCP server (M3)", () => {
     assert.equal(res.status, 401);
     assert.match(res.headers.get("www-authenticate") ?? "", /Bearer/);
     await assert.rejects(connect("forged.token.value"));
+
+    // OAuth discovery gets a JSON answer explaining bearer tokens, not an HTML page
+    const discovery = await fetch(`${h.url}/.well-known/oauth-authorization-server`);
+    assert.equal(discovery.status, 404);
+    assert.equal(((await discovery.json()) as any).error.code, "NO_OAUTH");
   });
 
   it("lists the eight tools with input and output schemas", async () => {

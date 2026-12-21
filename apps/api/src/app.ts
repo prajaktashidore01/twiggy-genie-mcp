@@ -27,6 +27,20 @@ export function createApp(db: Db): Express {
   });
   app.use("/api", apiRouter(db));
   mountMcp(app, db);
+
+  // MCP clients that get a 401 look for OAuth here. This server uses plain bearer tokens,
+  // so answer in JSON with how to get one instead of an HTML error page.
+  app.all(["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource", "/.well-known/openid-configuration", "/register", "/authorize", "/token"], (_req, res) => {
+    res.status(404).json({
+      error: {
+        code: "NO_OAUTH",
+        message: "This server uses bearer tokens, not OAuth. Get one from POST /api/eval/token or POST /api/auth/login and send Authorization: Bearer <token>.",
+      },
+    });
+  });
+  app.use((req, res) => {
+    res.status(404).json({ error: { code: "NOT_FOUND", message: `No route for ${req.method} ${req.path}.` } });
+  });
   app.use(errorHandler);
   return app;
 }
