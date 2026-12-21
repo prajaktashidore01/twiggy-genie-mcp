@@ -45,7 +45,7 @@ Every safety rule lives in the API's service layer, so REST, MCP clients and Gen
 | MCP endpoint | https://twiggy-genie-e0ua.onrender.com/mcp |
 | Test token | `POST https://twiggy-genie-e0ua.onrender.com/api/eval/token` (see below) |
 
-On Genie, "Start with this demo profile" signs you in without an account.
+On Genie, "Start with this demo profile" signs you in without an account, with two past orders from one restaurant so you can try "the usual".
 
 Three pieces:
 
@@ -180,7 +180,8 @@ Genie is Twiggy's own chat app. It uses the same 8 MCP tools as Claude or Cursor
 - **Built on the Vercel AI SDK:** a `ToolLoopAgent` streams text and tool calls, and reaches the Twiggy tools through the AI SDK's MCP client (`@ai-sdk/mcp`) with the user's token.
 - **Second confirmation gate, in the agent's code** (`packages/agent/src/gate.ts`), plugged in as the agent's **tool-approval policy**: every tool call is checked before it runs. Genie may only run `place_order` when the user's latest message is an explicit yes given after the preview, with the preview's own confirmation id. Above ₹2,000 it needs two separate yeses. A model that tries to skip this gets the call denied with `NEEDS_USER_YES`, and the trace shows it as held. The server's confirmation id rule still applies underneath.
 - **Ask or act:** one clarifying question when there's nothing to search on ("something nice") or nothing to refer to ("make it two" with no cart). Otherwise it acts on sensible defaults.
-- **Try without an account:** the sign-in page can start a session with a demo profile (diet, allergies, city, budget).
+- **Try without an account:** the sign-in page can start a session with a demo profile (diet, allergies, city, budget). The demo user comes with two delivered orders from one restaurant (`"demo_history": true` on `POST /api/eval/token`; the judges' contract without it is unchanged).
+- **Preference memory (G2):** Genie reads your past orders. After two from the same place, "the usual" or a vague request gets "Your usual from Chaat Hub 1?".
 - **Model is a setting:** Gemini (`gemini-3.8-flash`, through `@ai-sdk/google`) by default; Groq (`@ai-sdk/groq`) or any OpenAI-compatible API by changing `LLM_BASE_URL` and `LLM_MODEL` (the provider is picked from the URL, or set `LLM_PROVIDER`). When the model is busy (503), rate-limited (429) or slow, Genie retries once, tries `LLM_FALLBACK_MODELS`, and after about 40 seconds switches to a backup provider (`LLM_BACKUP_*`, for example Groq), so a busy Gemini doesn't stop an order. A used-up **daily** quota is not retried: Genie moves straight to the next model, since each has its own quota.
 
 ## Deployment

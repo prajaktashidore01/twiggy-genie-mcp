@@ -6,6 +6,7 @@ import type { Db } from "../db/client.js";
 import { AppError, type User } from "../domain/types.js";
 import { addToCart, clearCart, viewCart } from "../services/cart.js";
 import { getMenu, searchRestaurants } from "../services/catalog.js";
+import { addDemoHistory } from "../services/demo.js";
 import { orderEvents, type OrderEvent } from "../services/events.js";
 import { cancelOrder, getOrder, listOrders, placeOrder, previewOrder } from "../services/orders.js";
 import {
@@ -101,7 +102,10 @@ export function apiRouter(db: Db): Router {
   router.post("/eval/token", strict, wrap(async (req, res) => {
     if (!config.evalTokenEnabled) throw new AppError("DISABLED", "Eval tokens are disabled on this server.", 403);
     const { token, user } = await createEvalUser(db, evalProfileSchema.parse(req.body ?? {}));
-    res.status(201).json({ token, user_id: user.id });
+    // Optional, for the web demo button: two past delivered orders, so "your usual" shows up.
+    // The judges' contract ({diet, allergens, city, budget}) is unchanged: no history by default.
+    const history = req.body?.demo_history === true ? await addDemoHistory(db, user) : undefined;
+    res.status(201).json({ token, user_id: user.id, ...(history ? { demo_history: history } : {}) });
   }));
 
   router.get("/me", auth, wrap(async (req, res) => {

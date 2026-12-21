@@ -49,7 +49,8 @@ export default function LoginPage() {
     run(() =>
       api("/api/eval/token", {
         method: "POST",
-        body: { diet: form.diet, allergens: form.allergens, city: form.city, budget: Number(form.budget) || 500 },
+        // demo_history: two past orders, so Genie can offer "your usual" straight away
+        body: { diet: form.diet, allergens: form.allergens, city: form.city, budget: Number(form.budget) || 500, demo_history: true },
         token: null,
       }),
     );

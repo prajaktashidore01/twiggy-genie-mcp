@@ -210,6 +210,23 @@ describe("confirmation flow", () => {
   });
 });
 
+describe("demo history (G2)", () => {
+  it("the demo button's user gets two delivered orders from one restaurant; the judges' contract gets none", async () => {
+    const res = await h.call("POST", "/api/eval/token", undefined, { diet: "veg", allergens: [], city: "Bengaluru", budget: 500, demo_history: true });
+    assert.equal(res.status, 201);
+    assert.equal(res.body.demo_history.orders, 2);
+    const orders = (await h.call("GET", "/api/orders", res.body.token)).body.orders;
+    assert.equal(orders.length, 2);
+    assert.ok(orders.every((o: any) => o.status === "DELIVERED"));
+    assert.equal(new Set(orders.map((o: any) => o.restaurant_name)).size, 1, "same restaurant twice: that's the usual");
+    assert.equal((await h.call("GET", "/api/cart", res.body.token)).body.items.length, 0, "cart left empty");
+
+    const plain = await h.call("POST", "/api/eval/token", undefined, { diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    assert.equal(plain.body.demo_history, undefined);
+    assert.equal((await h.call("GET", "/api/orders", plain.body.token)).body.orders.length, 0);
+  });
+});
+
 describe("order lifecycle and isolation", () => {
   async function placeOne(token: string) {
     await h.call("POST", "/api/cart/items", token, { dish_id: "D001" });
