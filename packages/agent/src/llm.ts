@@ -171,6 +171,7 @@ async function startStream(
   const baseDelay = config.retryDelayMs ?? 1000;
   const started = Date.now();
   let lastError = "";
+  let dailyLimited = 0;
   for (const model of models) {
     for (let attempt = 0; attempt <= retries; attempt++) {
       if (config.budgetMs && Date.now() - started > config.budgetMs) {
@@ -207,10 +208,13 @@ async function startStream(
       lastError = `LLM request failed (${response.status}) for ${model}: ${detail.slice(0, 300)}`;
       if (!RETRYABLE.has(response.status)) throw new Error(lastError);
       // Rate limits say how long to wait (Retry-After, in seconds). Short waits are worth it.
-      // A daily quota won't clear by retrying: stop now with a clear message.
+      // A daily quota won't clear by retrying: skip straight to the next model (each has its own quota).
       if (response.status === 429 && /per day|\bRPD\b|\bTPD\b|exceeded your current quota/i.test(detail)) {
         const resetIn = /try again in ([\dhms.]+)/i.exec(detail)?.[1];
-        throw new DailyLimitError(`${model} reached its daily limit${resetIn ? `, resets in about ${resetIn}` : ""}`);
+        lastError = `${model} reached its daily limit${resetIn ? `, resets in about ${resetIn.replace(/\.$/, "")}` : ""}`;
+        dailyLimited++;
+        console.warn(`[llm] ${lastError}, trying the next model`);
+        break;
       }
       // Header first; Groq also writes it in the message ("Please try again in 19.7s" or "1m2.5s").
       const retryAfter = Number(response.headers.get("retry-after")) || parseWait(detail);
@@ -222,6 +226,7 @@ async function startStream(
       if (attempt < retries) await sleep(config.retryDelayMs === 0 ? 0 : wait);
     }
   }
+  if (dailyLimited === models.length) throw new DailyLimitError(lastError);
   throw new BusyError(lastError || "LLM request failed");
 }
 

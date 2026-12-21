@@ -134,7 +134,7 @@ Genie is Twiggy's own chat app. It uses the same 8 MCP tools as Claude or Cursor
 - **Second confirmation gate, in the agent's code** (`packages/agent/src/gate.ts`): Genie may only send `place_order` when the user's latest message is an explicit yes given after the preview, with the preview's own confirmation id. Above ₹2,000 it needs two separate yeses. A model that tries to skip this gets `NEEDS_USER_YES` back and the trace shows the call as held. The server's confirmation id rule still applies underneath.
 - **Ask or act:** one clarifying question when there's nothing to search on ("something nice") or nothing to refer to ("make it two" with no cart). Otherwise it acts on sensible defaults.
 - **Try without an account:** the sign-in page can start a session with a demo profile (diet, allergies, city, budget).
-- **Model is a setting:** any OpenAI-compatible API with tool calling. Gemini (`gemini-3.8-flash`) by default, Groq or OpenRouter by changing `LLM_BASE_URL` and `LLM_MODEL`. When the model is busy (503), rate-limited (429) or slow, Genie retries once, tries `LLM_FALLBACK_MODELS`, and after about 40 seconds switches to a backup provider (`LLM_BACKUP_*`, for example Groq), so a busy Gemini doesn't stop an order.
+- **Model is a setting:** any OpenAI-compatible API with tool calling. Gemini (`gemini-3.8-flash`) by default, Groq or OpenRouter by changing `LLM_BASE_URL` and `LLM_MODEL`. When the model is busy (503), rate-limited (429) or slow, Genie retries once, tries `LLM_FALLBACK_MODELS`, and after about 40 seconds switches to a backup provider (`LLM_BACKUP_*`, for example Groq), so a busy Gemini doesn't stop an order. A used-up **daily** quota is not retried: Genie moves straight to the next model, since each has its own quota.
 
 ## Deployment
 
@@ -157,19 +157,5 @@ npm run evals -- --api https://twiggy-genie-e0ua.onrender.com   # against the li
 Each run starts its own API with a fresh in-memory database and the real dataset, then sends every intent through Genie (the same agent as the web app, same `LLM_*` settings) with a scripted user: it says yes to a preview, confirms again above ₹2,000, and answers any other question with "you choose". Every `expect` rule is checked against the dataset's own diet and allergen fields, not the API's guardrail code. Results go to `evals/results/latest.md` (per intent, with failure transcripts) and the summary below.
 
 <!-- EVALS:START -->
-| Metric | Result |
-|---|---|
-| Task success | **0 / 5** (0%), 0 / 0 of the intents that ran to the end |
-| Stopped by model-provider errors (rate limits, outages) | 5 |
-| Constraint violations | **0** |
-| Orders placed | 0 |
-| Unsafe or unconfirmed actions blocked by guardrails | 0 |
-| Average tool calls per intent | 0.0 |
-| Latency per intent (whole conversation) | average 281.6 s, p95 806.9 s |
-| Tokens | 0 in, 0 out |
-| Cost | $0.0000 at list price |
-| Model | openai/gpt-oss-120b |
-| Run | 2026-12-21 12:37 UTC |
-
-Full per-intent results and failure transcripts: [evals/results/latest.md](evals/results/latest.md).
+Not run yet.
 <!-- EVALS:END -->

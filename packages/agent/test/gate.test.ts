@@ -178,4 +178,35 @@ describe("rate-limit messages", () => {
       server.close();
     }
   });
+
+  it("moves to the fallback model when the first one is out for the day", async () => {
+    const { createServer } = await import("node:http");
+    const { openAiCompatible } = await import("../src/llm");
+    const asked: string[] = [];
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        const model = JSON.parse(body).model as string;
+        asked.push(model);
+        if (model === "big") {
+          res.writeHead(429);
+          res.end(JSON.stringify({ error: { message: "Rate limit reached on requests per day (RPD): Limit 100. Please try again in 3m." } }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end('data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+      });
+    });
+    server.listen(0);
+    await new Promise((r) => server.once("listening", r));
+    try {
+      const llm = openAiCompatible({ baseUrl: `http://127.0.0.1:${(server.address() as any).port}`, apiKey: "k", model: "big", fallbackModels: ["small"], retries: 5, retryDelayMs: 0 });
+      const out = await llm.complete([{ role: "user", content: "hi" }], []);
+      assert.equal(out.content, "hi");
+      assert.deepEqual(asked, ["big", "small"]);
+    } finally {
+      server.close();
+    }
+  });
 });
