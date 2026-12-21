@@ -94,6 +94,59 @@ describe("runTurn", () => {
     assert.equal(turn2.usage.llmCalls, 2);
   });
 
+  it("multi-turn edits: 'make it two', then a swap, and a stale confirmation id is refused", async () => {
+    const token = await h.evalToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 1000 });
+    const mcpUrl = `${h.url}/mcp`;
+    const previews = (m: ChatMessage[]) =>
+      m.filter((x) => x.role === "tool").map((x) => JSON.parse((x as { content: string }).content)).filter((d) => d.confirmation_id);
+
+    const t1 = await runTurn({
+      history: [], userText: "paneer tikka please", token, mcpUrl,
+      llm: scripted([
+        () => ({ toolCalls: [call("add_to_cart", { dish_id: "D001", quantity: 1 })] }),
+        () => ({ toolCalls: [call("preview_order")] }),
+        (m) => ({ content: `Paneer Tikka, ₹${lastTool(m).total}. Shall I place it?` }),
+      ]),
+    });
+    const t2 = await runTurn({
+      history: t1.history, userText: "make it two", token, mcpUrl,
+      llm: scripted([
+        () => ({ toolCalls: [call("add_to_cart", { dish_id: "D001", quantity: 2, mode: "set" })] }),
+        () => ({ toolCalls: [call("preview_order")] }),
+        (m) => ({ content: `2 × Paneer Tikka, ₹${lastTool(m).total}. Shall I place it?` }),
+      ]),
+    });
+    assert.match(t2.reply, /2 × Paneer Tikka, ₹520/);
+
+    const t3 = await runTurn({
+      history: t2.history, userText: "swap the paneer for something less spicy", token, mcpUrl,
+      llm: scripted([
+        () => ({ toolCalls: [call("add_to_cart", { dish_id: "D001", quantity: 0, mode: "set" }), call("add_to_cart", { dish_id: "D005", quantity: 1 })] }),
+        () => ({ toolCalls: [call("preview_order")] }),
+        (m) => ({ content: `Butter Chicken, ₹${lastTool(m).total}. Shall I place it?` }),
+      ]),
+    });
+    assert.match(t3.reply, /Butter Chicken, ₹340/);
+
+    const [, stale, latest] = previews(t3.history);
+    const t4 = await runTurn({
+      history: t3.history, userText: "yes", token, mcpUrl,
+      llm: scripted([
+        // A confused model reuses the "make it two" preview: refused, with a reason it can act on.
+        () => ({ toolCalls: [call("place_order", { confirmation_id: stale.confirmation_id })] }),
+        (m) => {
+          assert.equal(lastTool(m).error.code, "WRONG_CONFIRMATION_ID");
+          return { toolCalls: [call("place_order", { confirmation_id: latest.confirmation_id })] };
+        },
+        () => ({ content: "Ordered!" }),
+      ]),
+    });
+    assert.deepEqual(t4.toolCalls.map((t) => t.blocked ?? "ok"), ["WRONG_CONFIRMATION_ID", "ok"]);
+    const placed = (await orders(token)) as { total: number }[];
+    assert.equal(placed.length, 1);
+    assert.equal(placed[0].total, 340, "the order is the swapped cart, not an earlier preview");
+  });
+
   it("a model that skips the question is stopped by the gate, and no order exists", async () => {
     const token = await h.evalToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 5000 });
     const events: AgentEvent[] = [];
