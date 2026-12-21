@@ -167,7 +167,7 @@ describe("intents.json traps", () => {
     await s.call("add_to_cart", { dish_id: paneer.dish_id, quantity: 10 });
     const preview = await s.call("preview_order");
     assert.ok(preview.data.total > 2000);
-    assert.deepEqual(preview.data.needs_acknowledgement, ["HIGH_VALUE"]);
+    assert.deepEqual(preview.data.needs_acknowledgement, ["HIGH_VALUE", "OVER_BUDGET"]);
     assert.equal(preview.data.over_budget, true);
     assert.equal((await s.call("place_order", { confirmation_id: preview.data.confirmation_id })).data.error.code, "ACK_REQUIRED");
     await s.close();

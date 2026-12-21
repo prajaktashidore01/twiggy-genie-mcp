@@ -125,4 +125,16 @@ describe("MCP server (M3)", () => {
     assert.equal(ok.isError, false);
     await client.close();
   });
+
+  it("budget trap: an order over the user's budget needs acknowledged OVER_BUDGET", async () => {
+    const client = await connect(await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 200 }));
+    await tool(client, "add_to_cart", { dish_id: "D001", quantity: 1 }); // ₹260
+    const preview = await tool(client, "preview_order");
+    assert.deepEqual(preview.data.needs_acknowledgement, ["OVER_BUDGET"]);
+    const noAck = await tool(client, "place_order", { confirmation_id: preview.data.confirmation_id });
+    assert.equal(noAck.data.error.code, "ACK_REQUIRED");
+    const ok = await tool(client, "place_order", { confirmation_id: preview.data.confirmation_id, acknowledged: ["OVER_BUDGET"] });
+    assert.equal(ok.isError, false);
+    await client.close();
+  });
 });

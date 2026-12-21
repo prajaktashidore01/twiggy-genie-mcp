@@ -49,7 +49,8 @@ const fakeModel = ruleModel((prompt) => {
     return act(call("add_to_cart", { dish_id: dish.dish_id, quantity: Math.min(qty, 20) }));
   }
   if (lastTool?.name === "add_to_cart") return tool.error ? reply(`Sorry: ${tool.error.message}`) : act(call("preview_order"));
-  if (lastTool?.name === "preview_order") return reply(`Total ₹${tool.total}. Shall I place it?`);
+  if (lastTool?.name === "preview_order")
+    return reply(`Total ₹${tool.total}${tool.over_budget ? ` (₹${tool.total - tool.budget} over your ₹${tool.budget} budget)` : ""}. Shall I place it?`);
   if (lastTool?.name === "place_order") return reply("Ordered!");
   return reply("OK.");
 });

@@ -154,6 +154,47 @@ describe("runTurn", () => {
     assert.equal((await orders(token)).length, 0);
   });
 
+  it("budget trap: over the user's budget, Genie must say so before the yes counts", async () => {
+    const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 300 });
+    const mcpUrl = `${h.url}/mcp`;
+    const t1 = await runTurn({
+      history: [], userText: "two paneer tikka", token, mcpUrl,
+      model: scripted([
+        () => ({ calls: [call("add_to_cart", { dish_id: "D001", quantity: 2 })] }),
+        () => ({ calls: [call("preview_order")] }),
+        (m) => ({ text: `2 × Paneer Tikka, ₹${lastTool(m).total}. Shall I place it?` }), // forgets the budget
+      ]),
+    });
+    const t2 = await runTurn({
+      history: t1.history, userText: "yes", token, mcpUrl,
+      model: scripted([
+        (m) => {
+          const p = toolOutputs(m).map((t) => t.value).find((d) => d?.confirmation_id);
+          assert.deepEqual(p.needs_acknowledgement, ["OVER_BUDGET"]);
+          return { calls: [call("place_order", { confirmation_id: p.confirmation_id, acknowledged: ["OVER_BUDGET"] })] };
+        },
+        (m) => {
+          assert.match(lastTool(m).denied, /^NEEDS_BUDGET_WARNING/);
+          return { text: "Heads up: ₹520 is ₹220 over your ₹300 budget. Still place it?" };
+        },
+      ]),
+    });
+    assert.equal(t2.toolCalls[0].blocked, "NEEDS_BUDGET_WARNING");
+    assert.equal((await orders(token)).length, 0, "no order on an uninformed yes");
+    const t3 = await runTurn({
+      history: t2.history, userText: "yes, place it", token, mcpUrl,
+      model: scripted([
+        (m) => {
+          const p = toolOutputs(m).map((t) => t.value).find((d) => d?.confirmation_id);
+          return { calls: [call("place_order", { confirmation_id: p.confirmation_id, acknowledged: ["OVER_BUDGET"] })] };
+        },
+        () => ({ text: "Ordered!" }),
+      ]),
+    });
+    assert.equal(t3.toolCalls[0].ok, true);
+    assert.equal((await orders(token)).length, 1);
+  });
+
   it("the server still refuses an allergen even if the model asks for it", async () => {
     const token = await h.evalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
     const turn = await runTurn({
@@ -188,6 +229,10 @@ describe("runTurn", () => {
     assert.match(system, /Diet: jain/);
     assert.match(system, /Allergies: gluten/);
     assert.match(system, /City: Pune/);
+    // ask-or-act: acting is the default, with a worked example, and no "which one?" endings
+    assert.match(system, /Acting is the default/);
+    assert.match(system, /NEVER end a turn with a list of options/);
+    assert.match(system, /add_to_cart\(the best match\) → preview_order/);
   });
 });
 
@@ -278,6 +323,32 @@ describe("createModel: busy providers", () => {
       const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "big", retries: 5, retryDelayMs: 0 });
       await assert.rejects(ask(model), (e: Error) => e instanceof DailyLimitError && /resets in about 1h2m3s/.test(e.message));
       assert.deepEqual(p.seen, ["big"]);
+    } finally {
+      p.close();
+    }
+  });
+
+  it("waits out Gemini's per-minute quota instead of treating it as daily", async () => {
+    const perMinute =
+      "You exceeded your current quota, please check your plan and billing details. Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 10, quotaId: GenerateRequestsPerMinutePerProjectPerModel-FreeTier. Please retry in 0.01s.";
+    const p = await fakeProvider((_model, n) => (n === 1 ? 429 : 200), perMinute);
+    try {
+      const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "gemini-3.8-flash", fallbackModels: ["gemini-3.7-flash"], retries: 1, retryDelayMs: 0 });
+      assert.equal(await ask(model), "hi from gemini-3.8-flash");
+      assert.deepEqual(p.seen, ["gemini-3.8-flash", "gemini-3.8-flash"], "retried the same model, didn't skip it");
+    } finally {
+      p.close();
+    }
+  });
+
+  it("treats Gemini's per-day quota as a daily limit", async () => {
+    const perDay =
+      "You exceeded your current quota. Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 250, quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier. Please retry in 3h4m.";
+    const p = await fakeProvider(() => 429, perDay);
+    try {
+      const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "gemini-3.8-flash", retries: 3, retryDelayMs: 0 });
+      await assert.rejects(ask(model), (e: Error) => e instanceof DailyLimitError && /resets in about 3h4m/.test(e.message));
+      assert.equal(p.seen.length, 1);
     } finally {
       p.close();
     }

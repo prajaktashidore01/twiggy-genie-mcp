@@ -57,9 +57,9 @@ export class BusyError extends Error {}
 /** A per-day quota is used up: retrying today is pointless, another model may still work. */
 export class DailyLimitError extends BusyError {}
 
-/** "try again in 1h2m3.5s" / "in 19.7s" -> seconds. */
+/** "try again in 1h2m3.5s" (Groq) / "Please retry in 37.5s" (Gemini) -> seconds. */
 export function parseWait(text: string): number {
-  const match = /try again in ((?:\d+h)?(?:\d+m)?(?:[\d.]+s)?)/i.exec(text);
+  const match = /(?:try again|retry) in ((?:\d+h)?(?:\d+m)?(?:[\d.]+s)?)/i.exec(text);
   if (!match || !match[1]) return NaN;
   const [, h, m, sec] = /(?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/.exec(match[1]) ?? [];
   return Number(h ?? 0) * 3600 + Number(m ?? 0) * 60 + Number(sec ?? 0);
@@ -154,7 +154,10 @@ export function providerOptionsFor(config: ModelConfig): SharedV4ProviderOptions
 
 // Overloaded or rate-limited: worth waiting and retrying, or trying another model.
 const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
-const DAILY = /per day|\bRPD\b|\bTPD\b|exceeded your current quota/i;
+// Groq: "tokens per day (TPD)". Gemini: quota ids like "GenerateRequestsPerDayPerProjectPerModel".
+// Gemini's per-minute limit uses the same "exceeded your current quota" wording, so that
+// phrase alone is not a daily limit: it is a short wait.
+const DAILY = /per ?day|\bRPD\b|\bTPD\b/i;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface Candidate {
@@ -176,7 +179,7 @@ function classify(error: unknown, model: string, timedOut: boolean, timeoutMs: n
     const status = error.statusCode ?? 0;
     const detail = `${error.responseBody ?? ""} ${error.message}`;
     if (status === 429 && DAILY.test(detail)) {
-      const resetIn = /try again in ([\dhms.]+)/i.exec(detail)?.[1]?.replace(/\.$/, "");
+      const resetIn = /(?:try again|retry) in ([\dhms.]+)/i.exec(detail)?.[1]?.replace(/\.$/, "");
       return { kind: "daily", message: `${model} reached its daily limit${resetIn ? `, resets in about ${resetIn}` : ""}` };
     }
     const message = `LLM request failed (${status || "network"}) for ${model}: ${(error.responseBody ?? error.message).slice(0, 300)}`;

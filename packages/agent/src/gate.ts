@@ -82,7 +82,7 @@ export function lastPreview(messages: ModelMessage[]): Preview | null {
 
 export interface GateDecision {
   allowed: boolean;
-  code?: "NEEDS_PREVIEW" | "NEEDS_USER_YES" | "WRONG_CONFIRMATION_ID" | "NEEDS_SECOND_YES" | "NEEDS_CANCEL_REQUEST";
+  code?: "NEEDS_PREVIEW" | "NEEDS_USER_YES" | "WRONG_CONFIRMATION_ID" | "NEEDS_SECOND_YES" | "NEEDS_BUDGET_WARNING" | "NEEDS_CANCEL_REQUEST";
   message?: string;
 }
 
@@ -121,6 +121,19 @@ export function checkToolCall(name: string, args: Record<string, unknown>, messa
       code: "NEEDS_SECOND_YES",
       message: "This order is above ₹2,000. Tell the user the total and ask them to confirm a second time before ordering.",
     };
+  }
+  // Over the user's budget: the yes only counts if Genie said so first (an informed yes).
+  if (preview.needsAck.includes("OVER_BUDGET") && acknowledged.includes("OVER_BUDGET")) {
+    const toldAboutBudget = messages
+      .slice(preview.messageIndex + 1)
+      .some((m) => m.role === "assistant" && /budget/i.test(messageText(m)));
+    if (!toldAboutBudget) {
+      return {
+        allowed: false,
+        code: "NEEDS_BUDGET_WARNING",
+        message: "This total is above the user's budget. Tell them how much over budget it is and ask them to confirm before ordering.",
+      };
+    }
   }
   return { allowed: true };
 }

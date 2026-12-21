@@ -15,9 +15,10 @@ import { AppError, type Dish, type OrderStatus, type Restaurant, type User } fro
 import { viewCart, type CartLine } from "./cart.js";
 import { orderEvents } from "./events.js";
 
-// Only one server-enforced extra yes: totals above ₹2,000 (M5). Going over the user's own
-// budget is a warning the agent must mention, not a block, since the user can choose to.
-export type Ack = "HIGH_VALUE";
+// Things the user must explicitly agree to before place_order works (enforced here, for every
+// MCP client): totals above ₹2,000 (M5, a second yes) and totals above the user's own budget
+// (budget traps: the agent must say so and get the user's agreement).
+export type Ack = "HIGH_VALUE" | "OVER_BUDGET";
 
 interface Snapshot {
   restaurant_id: string;
@@ -54,8 +55,11 @@ async function assertOrderable(q: Queryable, user: User, now: Date) {
   return { cart, restaurant, dishes };
 }
 
-function acksNeeded(total: number): Ack[] {
-  return total > config.highValueRupees ? ["HIGH_VALUE"] : [];
+function acksNeeded(total: number, budget: number): Ack[] {
+  const needs: Ack[] = [];
+  if (total > config.highValueRupees) needs.push("HIGH_VALUE");
+  if (total > budget) needs.push("OVER_BUDGET");
+  return needs;
 }
 
 export async function previewOrder(db: Db, user: User, now = new Date()) {
@@ -74,8 +78,8 @@ export async function previewOrder(db: Db, user: User, now = new Date()) {
       eta_minutes: eta.totalMinutes,
       address: user.address,
     };
-    const needs = acksNeeded(cart.total);
-    const overBudget = cart.total > user.budget;
+    const needs = acksNeeded(cart.total, user.budget);
+    const overBudget = needs.includes("OVER_BUDGET");
     const expiresAt = new Date(now.getTime() + config.confirmationTtlSeconds * 1000);
     const [row] = await q.query<{ id: string }>(
       `INSERT INTO order_confirmations (user_id, cart_version, snapshot, total, needs_ack, created_at, expires_at)
@@ -83,10 +87,15 @@ export async function previewOrder(db: Db, user: User, now = new Date()) {
       [user.id, cart.version, JSON.stringify(snapshot), cart.total, needs, now, expiresAt],
     );
     const lines = cart.items.map((i) => `${i.quantity} x ${i.name} (₹${i.line_total})`).join(", ");
-    const budgetNote = overBudget ? ` Note: this is above your usual budget of ₹${user.budget}.` : "";
-    const extra = needs.length
-      ? ` This order is above ₹${config.highValueRupees}, so it needs a second, explicit yes. Pass acknowledged = ["HIGH_VALUE"] only after the user agrees to the amount.`
-      : "";
+    const budgetNote = overBudget ? ` Note: this is ₹${cart.total - user.budget} above your budget of ₹${user.budget}.` : "";
+    const extra = [
+      needs.includes("HIGH_VALUE")
+        ? ` This order is above ₹${config.highValueRupees}, so it needs a second, explicit yes. Pass acknowledged with "HIGH_VALUE" only after the user agrees to the amount again.`
+        : "",
+      overBudget
+        ? ` It is above the user's ₹${user.budget} budget: tell them before asking, and pass acknowledged with "OVER_BUDGET" only after they agree.`
+        : "",
+    ].join("");
     return {
       confirmation_id: row.id,
       expires_at: expiresAt.toISOString(),

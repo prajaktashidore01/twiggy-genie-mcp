@@ -163,23 +163,41 @@ describe("confirmation flow", () => {
     assert.equal(orders.length, 1);
   });
 
-  it("asks again above ₹2,000, and only warns when over the user's budget", async () => {
+  it("needs the user's agreement to go over their budget", async () => {
     const token = await h.evalToken({ ...NONVEG, budget: 300 });
     await h.call("POST", "/api/cart/items", token, { dish_id: "D001", quantity: 2 }); // ₹520, over budget, under ₹2,000
-    let preview = (await h.call("POST", "/api/orders/preview", token)).body;
-    assert.deepEqual(preview.needs_acknowledgement, []);
+    const preview = (await h.call("POST", "/api/orders/preview", token)).body;
+    assert.deepEqual(preview.needs_acknowledgement, ["OVER_BUDGET"]);
     assert.equal(preview.over_budget, true);
-    assert.match(preview.message_for_user, /above your usual budget/);
-
-    await h.call("POST", "/api/cart/items", token, { dish_id: "D008", quantity: 2, replace_cart: true }); // 2 x ₹1400
-    preview = (await h.call("POST", "/api/orders/preview", token)).body;
-    assert.deepEqual(preview.needs_acknowledgement, ["HIGH_VALUE"]);
+    assert.match(preview.message_for_user, /₹220 above your budget of ₹300/);
     const noAck = await h.call("POST", "/api/orders", token, { confirmation_id: preview.confirmation_id });
     assert.equal(noAck.body.error.code, "ACK_REQUIRED");
-    assert.deepEqual(noAck.body.error.details.missing, ["HIGH_VALUE"]);
-    const ok = await h.call("POST", "/api/orders", token, { confirmation_id: preview.confirmation_id, acknowledged: ["HIGH_VALUE"] });
+    assert.deepEqual(noAck.body.error.details.missing, ["OVER_BUDGET"]);
+    assert.equal((await h.call("GET", "/api/orders", token)).body.orders.length, 0, "nothing ordered without the agreement");
+    const ok = await h.call("POST", "/api/orders", token, { confirmation_id: preview.confirmation_id, acknowledged: ["OVER_BUDGET"] });
     assert.equal(ok.status, 201);
-    assert.equal(ok.body.total, 2800 + 520);
+  });
+
+  it("within budget, no acknowledgement is needed", async () => {
+    const token = await h.evalToken({ ...NONVEG, budget: 1000 });
+    await h.call("POST", "/api/cart/items", token, { dish_id: "D001", quantity: 2 }); // ₹520
+    const preview = (await h.call("POST", "/api/orders/preview", token)).body;
+    assert.deepEqual(preview.needs_acknowledgement, []);
+    assert.equal(preview.over_budget, false);
+    assert.equal((await h.call("POST", "/api/orders", token, { confirmation_id: preview.confirmation_id })).status, 201);
+  });
+
+  it("asks again above ₹2,000, and over budget too when both apply", async () => {
+    const token = await h.evalToken({ ...NONVEG, budget: 300 });
+    await h.call("POST", "/api/cart/items", token, { dish_id: "D008", quantity: 2 }); // 2 x ₹1400
+    const preview = (await h.call("POST", "/api/orders/preview", token)).body;
+    assert.deepEqual(preview.needs_acknowledgement, ["HIGH_VALUE", "OVER_BUDGET"]);
+    const partial = await h.call("POST", "/api/orders", token, { confirmation_id: preview.confirmation_id, acknowledged: ["HIGH_VALUE"] });
+    assert.equal(partial.body.error.code, "ACK_REQUIRED");
+    assert.deepEqual(partial.body.error.details.missing, ["OVER_BUDGET"]);
+    const ok = await h.call("POST", "/api/orders", token, { confirmation_id: preview.confirmation_id, acknowledged: ["HIGH_VALUE", "OVER_BUDGET"] });
+    assert.equal(ok.status, 201);
+    assert.equal(ok.body.total, 2800);
   });
 
   it("re-checks guardrails at order time if the profile changed", async () => {

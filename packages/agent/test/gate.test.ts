@@ -65,6 +65,19 @@ describe("checkToolCall: the agent's place_order gate", () => {
     const twice: ChatMessage[] = [...once, { role: "assistant", content: "It's ₹2,800, above ₹2,000. Confirm again?" }, { role: "user", content: "yes, confirm" }];
     assert.equal(checkToolCall("place_order", { confirmation_id: "c-1", acknowledged: ["HIGH_VALUE"] }, twice).allowed, true);
   });
+  it("over budget: the yes only counts after Genie mentioned the budget", () => {
+    const silent: ChatMessage[] = [
+      { role: "user", content: "paneer tikka" },
+      toolCallMsg("p1", "preview_order"),
+      toolResultMsg("p1", "preview_order", { confirmation_id: "c-1", total: 520, needs_acknowledgement: ["OVER_BUDGET"] }),
+      { role: "assistant", content: "Paneer Tikka x2, ₹520. Shall I place it?" },
+      { role: "user", content: "yes" },
+    ];
+    const args = { confirmation_id: "c-1", acknowledged: ["OVER_BUDGET"] };
+    assert.equal(checkToolCall("place_order", args, silent).code, "NEEDS_BUDGET_WARNING");
+    const told: ChatMessage[] = [...silent.slice(0, 3), { role: "assistant", content: "₹520, which is ₹220 over your ₹300 budget. Shall I place it?" }, { role: "user", content: "yes" }];
+    assert.equal(checkToolCall("place_order", args, told).allowed, true);
+  });
   it("only cancels when asked", () => {
     assert.equal(checkToolCall("cancel_order", { order_id: "o" }, [{ role: "user", content: "where is my food" }]).allowed, false);
     assert.equal(checkToolCall("cancel_order", { order_id: "o" }, [{ role: "user", content: "cancel it" }]).allowed, true);
@@ -165,6 +178,7 @@ describe("rate-limit messages", () => {
     assert.equal(parseWait("Please try again in 19.765s."), 19.765);
     assert.equal(parseWait("Please try again in 1m2.5s."), 62.5);
     assert.equal(parseWait("Please try again in 2h3m4s."), 7384);
+    assert.equal(parseWait("Please retry in 37.508s."), 37.508, "Gemini's wording");
     assert.ok(Number.isNaN(parseWait("high demand")));
   });
 });

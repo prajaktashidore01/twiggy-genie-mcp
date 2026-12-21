@@ -74,7 +74,7 @@ erDiagram
 - **users**: profile used by every rule: `diet` (veg, jain, eggetarian, nonveg), `allergens`, `city`, `budget`. Eval users (from `POST /api/eval/token`) have no password.
 - **restaurants / dishes**: loaded from the dataset. `description` columns are marked **untrusted**: they can contain prompt injections and are filtered before any client sees them.
 - **carts**: one per user, one restaurant at a time. `version` goes up on every change.
-- **order_confirmations**: one row per `preview_order`: the exact items and total the user saw, the cart version, `needs_ack` (`HIGH_VALUE` above ₹2,000), an expiry (10 minutes) and `used_at`.
+- **order_confirmations**: one row per `preview_order`: the exact items and total the user saw, the cart version, `needs_ack` (`HIGH_VALUE` above ₹2,000, `OVER_BUDGET` above the user's budget), an expiry (10 minutes) and `used_at`.
 - **orders**: references exactly one confirmation (`UNIQUE`), so a preview can become at most one order.
 - **order_events**: every status change, used for tracking and the live timeline.
 
@@ -119,7 +119,8 @@ The model can't talk its way past either lock: one is a database row, the other 
 | Allergens | `domain/guardrails.ts`, used by catalog, cart and orders | Dataset allergen tags plus whole-word matches in the dish name (normalised synonyms; "no peanuts" and "peanut-free" don't count). Text can only make a dish *less* allowed. |
 | Diet | same | Veg, Jain, eggetarian, non-veg. Meat or egg words in a dish name override a wrong flag; Jain also needs `jain_friendly` and no root vegetables. |
 | Closed restaurants | `domain/hours.ts` | `is_open: false` always blocks ordering. |
-| High value | `services/orders.ts` + gate | Above ₹2,000 the preview sets `needs_ack: HIGH_VALUE`; the order needs an explicit second yes. Going over the user's own budget is a warning, not a block. |
+| High value | `services/orders.ts` + gate | Above ₹2,000 the preview sets `needs_ack: HIGH_VALUE`; the order needs an explicit second yes. |
+| Over budget | `services/orders.ts` + gate | Above the user's budget the preview sets `needs_ack: OVER_BUDGET`; `place_order` refuses without it, and Genie's gate only accepts the yes after Genie stated the amount over budget. |
 | Injected text | `domain/injection.ts` | Restaurant and dish descriptions are filtered sentence by sentence; anything that reads as an instruction to an AI is dropped before it reaches any client. |
 
 Unsafe dishes are filtered out of search and menus, and `add_to_cart` and `place_order` check again, so a dish id typed by hand is refused too.

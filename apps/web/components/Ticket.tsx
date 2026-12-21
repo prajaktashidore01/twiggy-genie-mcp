@@ -62,7 +62,7 @@ export function Ticket({ preview, placed, busy, onConfirm, onChange }: Props) {
         Arrives in about {preview.eta_minutes} min{preview.deliver_to ? `, to ${preview.deliver_to}` : ""}
       </p>
       {highValue && <p className="warn">This order is above ₹2,000, so Genie will ask you to confirm the amount a second time.</p>}
-      {preview.over_budget && <p className="warn">This is above your usual budget of ₹{preview.budget}.</p>}
+      {preview.over_budget && <p className="warn">This is ₹{preview.total - preview.budget} above your budget of ₹{preview.budget}. Placing it means you agree to that.</p>}
       {placed ? (
         <span className="stamp">Ordered</span>
       ) : (
