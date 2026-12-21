@@ -112,3 +112,34 @@ CREATE TABLE IF NOT EXISTS order_events (
   at         timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS order_events_order_idx ON order_events (order_id, at);
+
+-- Group orders (bonus): friends add their own items from a shared link; only the host orders.
+CREATE TABLE IF NOT EXISTS group_orders (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  code           text UNIQUE NOT NULL,          -- the share code in /group/<code>
+  host_user_id   uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  restaurant_id  text NOT NULL REFERENCES restaurants(id),
+  status         text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'ORDERED', 'CANCELLED')),
+  version        integer NOT NULL DEFAULT 0,    -- bumps on every item change, ties previews to a state
+  order_id       uuid,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  expires_at     timestamptz NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS group_order_members (
+  group_id      uuid NOT NULL REFERENCES group_orders(id) ON DELETE CASCADE,
+  user_id       uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  display_name  text NOT NULL DEFAULT '',
+  joined_at     timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (group_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS group_order_items (
+  group_id  uuid NOT NULL REFERENCES group_orders(id) ON DELETE CASCADE,
+  user_id   uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  dish_id   text NOT NULL REFERENCES dishes(id),
+  quantity  integer NOT NULL CHECK (quantity BETWEEN 1 AND 20),
+  PRIMARY KEY (group_id, user_id, dish_id)
+);
+
+ALTER TABLE order_confirmations ADD COLUMN IF NOT EXISTS group_order_id uuid REFERENCES group_orders(id);

@@ -48,11 +48,14 @@ describe("MCP server (M3)", () => {
     assert.equal(((await discovery.json()) as any).error.code, "NO_OAUTH");
   });
 
-  it("lists the eight tools with input and output schemas", async () => {
+  it("lists the eight required tools (plus group orders) with input and output schemas", async () => {
     const client = await connect(await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 }));
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ["add_to_cart", "cancel_order", "get_menu", "place_order", "preview_order", "search_restaurants", "track_order", "view_cart"]);
+    for (const required of ["add_to_cart", "cancel_order", "get_menu", "place_order", "preview_order", "search_restaurants", "track_order", "view_cart"]) {
+      assert.ok(names.includes(required), required);
+    }
+    assert.deepEqual(names.filter((n) => n.includes("group")), ["add_to_group_order", "preview_group_order", "start_group_order", "view_group_order"]);
     for (const t of tools) {
       assert.equal(t.inputSchema.type, "object", `${t.name} input schema`);
       assert.equal(t.outputSchema?.type, "object", `${t.name} output schema`);

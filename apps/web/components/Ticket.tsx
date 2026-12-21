@@ -6,6 +6,8 @@ export interface PreviewLine {
   name: string;
   quantity: number;
   line_total: number;
+  /** Group orders: who added it */
+  added_by?: string;
 }
 
 export interface Preview {
@@ -39,9 +41,12 @@ export function Ticket({ preview, placed, busy, onConfirm, onChange }: Props) {
       <table>
         <tbody>
           {preview.items.map((item) => (
-            <tr key={item.dish_id}>
+            <tr key={`${item.dish_id}-${item.added_by ?? ""}`}>
               <td className="qty">{item.quantity} ×</td>
-              <td>{item.name}</td>
+              <td>
+                {item.name}
+                {item.added_by && <span className="by">for {item.added_by}</span>}
+              </td>
               <td className="amt">₹{item.line_total}</td>
             </tr>
           ))}

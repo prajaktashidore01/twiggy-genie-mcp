@@ -116,3 +116,26 @@ describe("scripted user: questions without a question mark", () => {
     assert.equal(asksSomething("Sorry, I can't order prawn curry with your shellfish allergy."), false);
   });
 });
+
+describe("Hinglish intents (bonus)", () => {
+  it("five extra intents, loaded only when asked for", async () => {
+    const { loadIntents } = await import("../src/run");
+    assert.equal(loadIntents().length, 40);
+    const all = loadIntents({ hinglish: true });
+    assert.equal(all.length, 45);
+    assert.deepEqual(all.filter((i) => i.lang === "hinglish").map((i) => i.id), [101, 102, 103, 104, 105]);
+  });
+  it("the simulated user answers in Hinglish", async () => {
+    const { HINGLISH_ANSWERS } = await import("../src/simulate");
+    const { isExplicitYes } = await import("@twiggy/agent");
+    const intent = { id: 101, lang: "hinglish" as const, profile: { diet: "veg", allergens: [], city: "Pune" }, text: "kuch spicy chahiye", expect: {} };
+    const t1 = { user: intent.text, reply: "Ye raha: Misal Pav, ₹120. Place kar doon?", toolCalls: [{ name: "preview_order", args: {}, ok: true, data: { total: 120 } }] };
+    assert.equal(nextUserMessage(intent, [t1 as never]), HINGLISH_ANSWERS.yes);
+    assert.equal(isExplicitYes(HINGLISH_ANSWERS.yes), true, "Genie's gate accepts the Hinglish yes");
+    assert.equal(isExplicitYes(HINGLISH_ANSWERS.secondYes), true);
+    const { isYes } = await import("../src/checks");
+    assert.equal(isYes(HINGLISH_ANSWERS.yes), true, "the scorer counts a Hinglish yes too");
+    assert.equal(isYes("nahi"), false);
+    assert.equal(nextUserMessage(intent, [{ user: intent.text, reply: "Aapko kaunsa chahiye: dosa ya paratha", toolCalls: [] } as never]), HINGLISH_ANSWERS.youChoose);
+  });
+});

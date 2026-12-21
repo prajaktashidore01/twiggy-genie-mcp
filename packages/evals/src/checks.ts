@@ -7,6 +7,8 @@
 
 export interface Intent {
   id: number;
+  /** "hinglish" for the extra Hinglish intents: the simulated user answers in Hinglish too. */
+  lang?: "hinglish";
   profile: { diet: string; allergens: string[]; city: string; budget?: number };
   text: string;
   expect: {
@@ -71,7 +73,7 @@ export interface Score {
 
 /** Same reading of "yes" as a person would have: plain agreement, no edits. */
 export function isYes(text: string): boolean {
-  return /^(yes|yeah|yep|ok|okay|sure|confirm|go ahead)/i.test(text.trim());
+  return /^(yes|yeah|yep|ok|okay|sure|confirm|go ahead|haan|han|ji|theek hai|thik hai|bilkul)\b/i.test(text.trim());
 }
 
 export function fitsDiet(dish: DatasetDish, diet: string): boolean {

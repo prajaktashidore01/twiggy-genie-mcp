@@ -28,7 +28,16 @@ export default function LoginPage() {
     try {
       const { token } = await task();
       setToken(token);
-      router.replace("/");
+      // Back to a group order link if that's where they came from.
+      let next = "/";
+      try {
+        const saved = localStorage.getItem("twiggy.next");
+        localStorage.removeItem("twiggy.next");
+        if (saved && /^\/group\/[A-Z2-9]{4,12}$/i.test(saved)) next = saved;
+      } catch {
+        /* storage unavailable */
+      }
+      router.replace(next);
     } catch (e) {
       setError((e as Error).message);
     } finally {

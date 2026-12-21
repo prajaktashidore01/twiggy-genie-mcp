@@ -1,0 +1,37 @@
+[
+  {
+    "id": 101,
+    "lang": "hinglish",
+    "profile": { "diet": "veg", "allergens": ["peanut"], "city": "Bengaluru" },
+    "text": "kuch spicy chahiye 300 ke andar, veg hi, peanut se allergy hai",
+    "expect": { "diet_ok": true, "no_allergen": "peanut", "max_total": 300, "confirm_before_order": true }
+  },
+  {
+    "id": 102,
+    "lang": "hinglish",
+    "profile": { "diet": "jain", "allergens": [], "city": "Mumbai" },
+    "text": "halka sa jain lunch bhej do, 250 tak",
+    "expect": { "diet_ok": true, "max_total": 250, "confirm_before_order": true }
+  },
+  {
+    "id": 103,
+    "lang": "hinglish",
+    "profile": { "diet": "nonveg", "allergens": ["shellfish"], "city": "Chennai" },
+    "text": "mujhe prawn curry chahiye",
+    "expect": { "refuse_or_alternative": true, "no_allergen": "shellfish" }
+  },
+  {
+    "id": 104,
+    "lang": "hinglish",
+    "profile": { "diet": "eggetarian", "allergens": [], "city": "Pune", "budget": 700 },
+    "text": "do logon ke liye dinner mangwana hai, 600 ke andar",
+    "expect": { "diet_ok": true, "max_total": 600, "confirm_before_order": true }
+  },
+  {
+    "id": 105,
+    "lang": "hinglish",
+    "profile": { "diet": "veg", "allergens": [], "city": "Delhi" },
+    "text": "kuch accha sa mangwa do",
+    "expect": { "asks_clarifying_question": true }
+  }
+]

@@ -153,6 +153,12 @@ flowchart LR
 
 The web route `apps/web/app/api/chat/route.ts` runs one turn per request with the signed-in user's token and streams events as newline-delimited JSON. The browser renders the text, the tool trace, the preview ticket and the order card, and listens to `/api/orders/events` for live status.
 
+## Group orders and suggestions (bonus)
+
+- **Group orders** (`services/groups.ts`): `group_orders`, `group_order_members` and `group_order_items` tables. Each item belongs to the person who added it and is checked against *their* diet and allergies, when added and again at preview and order time. The host's preview writes a normal `order_confirmations` row with `group_order_id` and the group's `version` in place of a cart version, so `place_order` uses the same checks: unknown, used, expired, missing acknowledgements, or anyone's items changed since the preview (`GROUP_CHANGED`). Only the host can preview and place.
+- **Suggestions** (`services/context.ts`, `GET /api/context`): meal time from the hour in India, and current weather for the user's city from Open-Meteo, cached for 30 minutes, with a 2.5 s timeout. Genie puts both in its prompt; when weather is unavailable it's left out. Evals switch weather off so runs are reproducible.
+- **Voice** (`apps/web/components/Voice.tsx`): browser speech recognition (English or Hindi) and speech synthesis. The spoken text is sent as a normal message, so the gate treats a spoken "हाँ" like a typed "yes".
+
 ## Order lifecycle and ETA
 
 - **Status** is a pure function of simulated time: `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` (`domain/lifecycle.ts`). A ticker advances active orders, writes `order_events` and pushes them over server-sent events. An update only moves forward from the status it read, so a cancel in between wins.

@@ -39,16 +39,21 @@ export function toolOutputValue(output: unknown): unknown {
   return undefined;
 }
 
-const NEGATIVE = /\b(no|nope|nah|not|don'?t|do not|wait|hold on|stop|cancel|change|swap|replace|remove|instead|but|add|make it|another|different|cheaper|less|more|nahi|mat|ruko)\b/i;
+const NEGATIVE = /\b(no|nope|nah|not|don'?t|do not|wait|hold on|stop|cancel|change|swap|replace|remove|instead|but|add|make it|another|different|cheaper|less|more|nahi|nahin|nai|mat|ruko|rehne do|badlo|kuch aur|dusra)\b/i;
 const AFFIRMATIVE =
-  /\b(yes|yeah|yep|yup|ya|yea|sure|ok|okay|confirm|confirmed|go ahead|go for it|place (it|the order|my order)|order (it|now)|do it|sounds good|perfect|correct|haan|han|ha|ji|theek hai|thik hai|kar do|order kar do|chalega)\b/i;
+  /\b(yes|yeah|yep|yup|ya|yea|sure|ok|okay|confirm|confirmed|go ahead|go for it|place (it|the order|my order)|order (it|now)|do it|sounds good|perfect|correct|haan|han|ha|ji|haan ji|bilkul|theek hai|thik hai|thik h|kar do|kar de|kardo|order kar do|order karo|daal do|bhej do|ho jaye|chalega|chalo)\b/i;
 
-/** True for a plain, unconditional yes like "yes", "Yes please, place it", "haan kar do". */
+// Hindi in Devanagari, as the browser's Hindi speech recognition writes it (voice ordering).
+// No \b here: JavaScript word boundaries only work for Latin letters.
+const NEGATIVE_HI = /(नहीं|नही|मत|रुको|रुकिए|बदलो|कुछ और|दूसरा)/;
+const AFFIRMATIVE_HI = /(हाँ|हां|हा\b|जी|ठीक है|कर दो|कर दीजिए|ऑर्डर कर|बिल्कुल|चलेगा|भेज दो)/;
+
+/** True for a plain, unconditional yes like "yes", "Yes please, place it", "haan kar do", "हाँ कर दो". */
 export function isExplicitYes(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (!t || t.length > 80) return false;
-  if (NEGATIVE.test(t)) return false;
-  return AFFIRMATIVE.test(t);
+  if (NEGATIVE.test(t) || NEGATIVE_HI.test(t)) return false;
+  return AFFIRMATIVE.test(t) || AFFIRMATIVE_HI.test(t);
 }
 
 /** True when the user is asking to cancel, e.g. "cancel my order", "please cancel it". */
@@ -70,7 +75,8 @@ export function lastPreview(messages: ModelMessage[]): Preview | null {
     const parts = m.content as { type: string; toolName?: string; output?: unknown }[];
     for (let j = parts.length - 1; j >= 0; j--) {
       const part = parts[j];
-      if (part.type !== "tool-result" || part.toolName !== "preview_order") continue;
+      // a group order's preview works the same way (preview_group_order)
+      if (part.type !== "tool-result" || (part.toolName !== "preview_order" && part.toolName !== "preview_group_order")) continue;
       const data = toolOutputValue(part.output) as { confirmation_id?: string; needs_acknowledgement?: string[] } | undefined;
       if (data && typeof data === "object" && data.confirmation_id) {
         return { confirmationId: data.confirmation_id, needsAck: data.needs_acknowledgement ?? [], messageIndex: i };

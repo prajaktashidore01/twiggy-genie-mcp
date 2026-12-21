@@ -200,3 +200,59 @@ describe("preference memory in the prompt (G2)", () => {
     assert.doesNotMatch(systemPrompt(profile, [order("Chaat Hub 1", "Medu Vada")]), /Their usual/);
   });
 });
+
+describe("Hinglish (bonus)", () => {
+  it("counts common Hinglish yeses", () => {
+    for (const yes of ["haan", "haan kar do", "haan ji, order karo", "theek hai, kar do", "bilkul", "chalega", "ho jaye", "daal do order"]) {
+      assert.equal(isExplicitYes(yes), true, yes);
+    }
+  });
+  it("understands spoken Hindi in Devanagari (voice ordering)", () => {
+    for (const yes of ["हाँ", "हाँ कर दो", "ठीक है ऑर्डर कर दो", "जी बिल्कुल"]) assert.equal(isExplicitYes(yes), true, yes);
+    for (const no of ["नहीं", "अभी मत करो", "रुको", "कुछ और दिखाओ"]) assert.equal(isExplicitYes(no), false, no);
+  });
+  it("doesn't count Hinglish no's or changes as a yes", () => {
+    for (const no of ["nahi", "abhi nahi", "ruko", "mat karo", "rehne do", "haan par kuch aur dikhao", "dusra wala", "nai yaar"]) {
+      assert.equal(isExplicitYes(no), false, no);
+    }
+  });
+  it("tells Genie to reply in Hinglish, with the same yes rule", async () => {
+    const { systemPrompt } = await import("../src/prompt");
+    const prompt = systemPrompt({ name: "A", email: "a@x", address: "x", diet: "veg", allergens: [], city: "Pune", budget: 400 } as never);
+    assert.match(prompt, /reply in natural Hinglish/);
+    assert.match(prompt, /"haan", "kar do"/);
+  });
+});
+
+describe("meal time and weather in the prompt (bonus)", () => {
+  const profile = { name: "A", email: "a@x", address: "x", diet: "veg", allergens: [], city: "Mumbai", budget: 400 } as never;
+  it("includes them when the API has them, and suggests by them", async () => {
+    const { systemPrompt } = await import("../src/prompt");
+    const prompt = systemPrompt(profile, [], new Date(), {
+      meal_time: "evening snacks",
+      local_time: "17:30",
+      weather: { temperature_c: 24, condition: "rain", is_raining: true, is_hot: false, is_cold: false },
+    });
+    assert.match(prompt, /Meal time: evening snacks/);
+    assert.match(prompt, /Weather: 24°C, rain/);
+    assert.match(prompt, /Rain: pakoras/);
+  });
+  it("leaves weather out when it's unavailable", async () => {
+    const { systemPrompt } = await import("../src/prompt");
+    const prompt = systemPrompt(profile, [], new Date(), { meal_time: "lunch", local_time: "13:00", weather: null });
+    assert.match(prompt, /Meal time: lunch/);
+    assert.doesNotMatch(prompt, /Weather:/);
+  });
+});
+
+describe("group order previews go through the same gate", () => {
+  it("place_order with a group preview's id needs the host's yes", () => {
+    const msgs: ChatMessage[] = [
+      { role: "user", content: "order the group" },
+      toolCallMsg("g1", "preview_group_order"),
+      toolResultMsg("g1", "preview_group_order", { confirmation_id: "grp-1", total: 900, needs_acknowledgement: [] }),
+    ];
+    assert.equal(checkToolCall("place_order", { confirmation_id: "grp-1" }, msgs).code, "NEEDS_USER_YES");
+    assert.equal(checkToolCall("place_order", { confirmation_id: "grp-1" }, [...msgs, { role: "user", content: "haan kar do" }]).allowed, true);
+  });
+});

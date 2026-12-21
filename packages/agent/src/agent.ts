@@ -4,7 +4,7 @@
 // the events to the browser, and the eval script runs the same agent.
 import { isStepCount, ToolLoopAgent, type LanguageModel, type ModelMessage } from "ai";
 import { gateApproval, messageText, toolOutputValue } from "./gate";
-import { systemPrompt, type PastOrder, type Profile } from "./prompt";
+import { systemPrompt, type Moment, type PastOrder, type Profile } from "./prompt";
 import { connectTwiggy, summarizeOldResult, twiggyTools, type ToolResult } from "./tools";
 
 export type ChatMessage = ModelMessage;
@@ -91,7 +91,12 @@ function summarize(name: string, ok: boolean, data: Record<string, unknown>): st
       return count ? `${count} ${count === 1 ? "item" : "items"}, ₹${data.total ?? 0}` : "empty";
     }
     case "preview_order":
+    case "preview_group_order":
       return `₹${data.total}, about ${data.eta_minutes} min, waiting for your yes`;
+    case "start_group_order":
+    case "view_group_order":
+    case "add_to_group_order":
+      return `group ${data.code}: ${(data.members as unknown[] | undefined)?.length ?? 0} people, ${data.item_count ?? 0} items, ₹${data.total ?? 0}`;
     case "place_order":
       return `order placed, ₹${data.total}`;
     case "track_order":
@@ -102,13 +107,17 @@ function summarize(name: string, ok: boolean, data: Record<string, unknown>): st
   }
 }
 
-async function loadContext(apiUrl: string, token: string): Promise<{ profile: Profile; orders: PastOrder[] }> {
+async function loadContext(apiUrl: string, token: string): Promise<{ profile: Profile; orders: PastOrder[]; now: Moment | undefined }> {
   const headers = { Authorization: `Bearer ${token}` };
-  const [me, orders] = await Promise.all([
+  const [me, orders, now] = await Promise.all([
     fetch(`${apiUrl}/api/me`, { headers }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Profile request failed (${r.status})`)))),
     fetch(`${apiUrl}/api/orders`, { headers }).then((r) => (r.ok ? r.json() : { orders: [] })),
+    // meal time and weather, for suggestions; optional
+    fetch(`${apiUrl}/api/context`, { headers })
+      .then((r) => (r.ok ? (r.json() as Promise<Moment>) : undefined))
+      .catch(() => undefined),
   ]);
-  return { profile: me.user as Profile, orders: (orders.orders ?? []) as PastOrder[] };
+  return { profile: me.user as Profile, orders: (orders.orders ?? []) as PastOrder[], now };
 }
 
 const parseGate = (reason: string | undefined) => {
@@ -119,7 +128,7 @@ const parseGate = (reason: string | undefined) => {
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const { model, onEvent = () => {}, maxSteps = 8 } = input;
   const apiUrl = input.mcpUrl.replace(/\/mcp\/?$/, "");
-  const [{ profile, orders }, connection] = await Promise.all([loadContext(apiUrl, input.token), connectTwiggy(input.mcpUrl, input.token)]);
+  const [{ profile, orders, now: moment }, connection] = await Promise.all([loadContext(apiUrl, input.token), connectTwiggy(input.mcpUrl, input.token)]);
 
   const messages: ModelMessage[] = [...trimHistory(input.history), { role: "user", content: input.userText }];
   const result: TurnResult = { history: messages, reply: "", toolCalls: [], usage: { promptTokens: 0, completionTokens: 0, llmCalls: 0 } };
@@ -127,7 +136,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
 
   const agent = new ToolLoopAgent({
     model,
-    instructions: systemPrompt(profile, orders, input.now),
+    instructions: systemPrompt(profile, orders, input.now, moment),
     tools: twiggyTools(connection, (id, _name, r) => fullResults.set(id, r)),
     // The confirmation gate decides, in code, whether each tool call may run.
     toolApproval: gateApproval,
@@ -183,7 +192,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
           const error = ok ? undefined : (data.error as { code: string; message: string } | undefined);
           onEvent({ type: "tool_result", id: part.toolCallId, name, ok, summary: summarize(name, ok, data), error });
           if (ok && (name === "add_to_cart" || name === "view_cart")) onEvent({ type: "cart", cart: data });
-          if (ok && name === "preview_order") onEvent({ type: "preview", preview: data });
+          if (ok && (name === "preview_order" || name === "preview_group_order")) onEvent({ type: "preview", preview: data });
           if (ok && (name === "place_order" || name === "track_order" || name === "cancel_order")) onEvent({ type: "order", order: data });
           result.toolCalls.push({ name, args: args.get(part.toolCallId) ?? {}, ok, data });
           break;

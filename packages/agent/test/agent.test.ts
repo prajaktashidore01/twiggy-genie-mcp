@@ -195,6 +195,40 @@ describe("runTurn", () => {
     assert.equal((await orders(token)).length, 1);
   });
 
+  it("group order (bonus): start, friend adds, host previews and orders after a yes", async () => {
+    const hostToken = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 2000 });
+    const friendToken = await h.evalToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 1000 });
+    const mcpUrl = `${h.url}/mcp`;
+    const t1 = await runTurn({
+      history: [], userText: "start a group order at Spice Route for the team", token: hostToken, mcpUrl,
+      model: scripted([
+        () => ({ calls: [call("start_group_order", { restaurant_id: "R001" })] }),
+        (m) => ({ text: `Share this link: ${lastTool(m).share_url}` }),
+      ]),
+    });
+    const code = /group\/([A-Z2-9]{6})/.exec(t1.reply)![1];
+    // a friend adds their own dish from the share page (REST, same rules)
+    assert.equal((await h.call("PUT", `/api/groups/${code}/items`, friendToken, { dish_id: "D004", quantity: 1 })).status, 200);
+    const events: AgentEvent[] = [];
+    const t2 = await runTurn({
+      history: t1.history, userText: "everyone's in, order it", token: hostToken, mcpUrl, onEvent: (e) => events.push(e),
+      model: scripted([
+        () => ({ calls: [call("preview_group_order", { code })] }),
+        (m) => ({ text: `Group total ₹${lastTool(m).total}. Place it?` }),
+      ]),
+    });
+    assert.ok(events.some((e) => e.type === "preview"), "the ticket shows the group preview");
+    const t3 = await runTurn({
+      history: t2.history, userText: "haan kar do", token: hostToken, mcpUrl,
+      model: scripted([
+        (m) => ({ calls: [call("place_order", { confirmation_id: toolOutputs(m).map((t) => t.value).find((d) => d?.group_code)!.confirmation_id })] }),
+        () => ({ text: "Ordered!" }),
+      ]),
+    });
+    assert.equal(t3.toolCalls[0].ok, true);
+    assert.equal((await orders(hostToken)).length, 1);
+  });
+
   it("the server still refuses an allergen even if the model asks for it", async () => {
     const token = await h.evalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
     const turn = await runTurn({

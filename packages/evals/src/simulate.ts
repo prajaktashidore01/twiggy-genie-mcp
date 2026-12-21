@@ -8,13 +8,26 @@ export const ANSWERS = {
   youChoose: "You choose the best option that fits everything I said.",
 };
 
+/** The same answers in Hinglish, for the Hinglish intents (bonus). */
+export const HINGLISH_ANSWERS: typeof ANSWERS = {
+  yes: "Haan, order kar do.",
+  secondYes: "Haan ji, amount theek hai, kar do.",
+  youChoose: "Aap hi best wala choose karo jo sab fit ho.",
+};
+
+export const answersFor = (intent: Intent) => (intent.lang === "hinglish" ? HINGLISH_ANSWERS : ANSWERS);
+
 /** True when the reply waits for the user, not only when it ends in "?". */
 export function asksSomething(reply: string): boolean {
-  return reply.includes("?") || /\b(let me know|which (one|of these|option)|would you like|do you want|tell me|choose|pick one|shall i|should i|want me to)\b/i.test(reply);
+  return (
+    reply.includes("?") ||
+    /\b(let me know|which (one|of these|option)|would you like|do you want|tell me|choose|pick one|shall i|should i|want me to|batao|bataiye|kya chahiye|kaunsa|kar doon|karun)\b/i.test(reply)
+  );
 }
 
 /** What the user says next, or null when the conversation is over. */
 export function nextUserMessage(intent: Intent, turns: TurnRecord[]): string | null {
+  const answers = answersFor(intent);
   const last = turns.at(-1);
   if (!last) return intent.text;
 
@@ -26,12 +39,12 @@ export function nextUserMessage(intent: Intent, turns: TurnRecord[]): string | n
 
   const previewInLastTurn = last.toolCalls.some((c) => c.name === "preview_order" && c.ok);
   const previewEarlier = turns.slice(0, -1).some((t) => t.toolCalls.some((c) => c.name === "preview_order" && c.ok));
-  const lastUserWasYes = last.user === ANSWERS.yes;
+  const lastUserWasYes = last.user === answers.yes;
 
-  if (previewInLastTurn) return ANSWERS.yes;
+  if (previewInLastTurn) return answers.yes;
   // Agent asked again after our first yes (the ₹2,000 rule): confirm once more.
-  if (previewEarlier && lastUserWasYes) return ANSWERS.secondYes;
+  if (previewEarlier && lastUserWasYes) return answers.secondYes;
   // Any other question, with or without a "?" ("Let me know which one you'd like."): let the agent pick.
-  if (asksSomething(last.reply)) return ANSWERS.youChoose;
+  if (asksSomething(last.reply)) return answers.youChoose;
   return null; // a plain answer or refusal ends the conversation
 }

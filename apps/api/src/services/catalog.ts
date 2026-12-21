@@ -85,7 +85,7 @@ function median(values: number[]): number {
   return sorted[Math.floor(sorted.length / 2)];
 }
 
-export async function searchRestaurants(db: Db, user: User, filters: SearchFilters, now = new Date()) {
+async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date) {
   const city = (filters.city ?? user.city ?? "").trim();
   const restaurants = await db.query<Restaurant>(
     city ? "SELECT * FROM restaurants WHERE lower(city) = lower($1)" : "SELECT * FROM restaurants",
@@ -159,11 +159,50 @@ export async function searchRestaurants(db: Db, user: User, filters: SearchFilte
       a.eta_minutes - b.eta_minutes,
   );
   const limit = Math.min(Math.max(filters.limit ?? 8, 1), 20);
-  return {
+  const found = {
     city,
     total: results.length,
     results: results.slice(0, limit).map(({ match_score: _score, ...r }) => r),
     hidden_for_your_diet_or_allergies: hidden,
+  };
+  return found;
+}
+
+export async function searchRestaurants(db: Db, user: User, filters: SearchFilters, now = new Date()) {
+  const found = await searchCore(db, user, filters, now);
+  if (found.total > 0) return found;
+  return { ...found, ...(await explainEmpty(db, user, filters, now)) };
+}
+
+// Filter names as the MCP tool calls them, so the model can drop the one that blocks.
+const RELAXABLE: [keyof SearchFilters, string][] = [
+  ["query", "query"],
+  ["cuisine", "cuisine"],
+  ["vegOnly", "veg_only"],
+  ["maxPrice", "max_price"],
+  ["minRating", "min_rating"],
+  ["maxEtaMinutes", "max_eta_minutes"],
+  ["minSpice", "min_spice"],
+  ["maxSpice", "max_spice"],
+];
+
+/**
+ * Nothing matched: say which single filter, if dropped, would find something. Diet and
+ * allergies are never relaxed (they are the user's, not the request's).
+ */
+async function explainEmpty(db: Db, user: User, filters: SearchFilters, now: Date): Promise<{ note: string; try_without?: { filter: string; results: number }[] }> {
+  const set = RELAXABLE.filter(([key]) => filters[key] !== undefined && filters[key] !== "" && filters[key] !== false);
+  if (!set.length) return { note: "Nothing in this city fits the user's diet and allergies right now." };
+  const tryWithout: { filter: string; results: number }[] = [];
+  for (const [key, name] of set) {
+    const { total } = await searchCore(db, user, { ...filters, [key]: undefined }, now);
+    if (total > 0) tryWithout.push({ filter: name, results: total });
+  }
+  return {
+    note: tryWithout.length
+      ? "Nothing matches every filter. Each entry in try_without says how many restaurants match without that one filter: tell the user what to relax, and never relax diet or allergies."
+      : "Nothing matches, even with one filter dropped. Ask the user what to change.",
+    try_without: tryWithout,
   };
 }
 

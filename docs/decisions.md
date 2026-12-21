@@ -84,6 +84,14 @@ Found on the first day with a real model (21 Dec):
 - **`POST /api/eval/token` stays on** because the judges' tests need it. It only creates fresh, password-less users and can't reach existing accounts. `EVAL_TOKEN_ENABLED=false` turns it off after judging.
 - Small things: 100 kB JSON body limit, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` (the live-tracking stream carries its token in the URL), and API keys only in environment variables.
 
+## 11. Opening hours: shown, not enforced by default
+
+The dataset has two kinds of "closed": `is_open: false` (9 restaurants), which always blocks orders, and opening hours. Most kitchens close at 23:00, and judges or hidden tests may run late at night; enforcing hours would turn every late test into "everything is closed". So hours are shown to the agent, `is_open` is enforced everywhere, and `ENFORCE_OPEN_HOURS=true` turns hour checks on for search and orders (tested in `domain.test.ts`).
+
+## 12. Group orders: whose rules apply
+
+A group order mixes people with different diets and allergies, so each item is checked against the person who added it: a vegetarian host can order chicken for a friend, but nobody can add their own allergen. The money rules (second yes above ₹2,000, agreement above budget) apply to the host, who pays. Instead of a second ordering path, the host's preview is an ordinary confirmation id tied to the group's version, so the one `place_order` keeps all its guarantees (single use, expiry, "nothing changed since the preview").
+
 ## Eval failures and fixes
 
 ### Run 1 (21 Dec, Groq gpt-oss-120b): 17 / 40

@@ -9,6 +9,7 @@ import { CartPanel, OrderPanel, type Cart, type Order } from "@/components/SideP
 import { Ticket, type Preview } from "@/components/Ticket";
 import { Topbar } from "@/components/Topbar";
 import { Trace, type TraceRow } from "@/components/Trace";
+import { VoiceControls, useVoice } from "@/components/Voice";
 import { API_URL, api, getToken, setToken, type Profile } from "@/lib/api";
 
 interface UiMessage {
@@ -120,6 +121,8 @@ export default function ChatPage() {
   const update = (id: number, change: (m: UiMessage) => UiMessage) =>
     setMessages((all) => all.map((m) => (m.id === id ? change(m) : m)));
 
+  // Voice (bonus): read the finished reply aloud after a spoken message.
+  const speakRef = useRef<(text: string) => void>(() => {});
   const send = useCallback(
     async (text: string) => {
       const message = text.trim();
@@ -134,9 +137,11 @@ export default function ChatPage() {
         { id: genieId, role: "genie", text: "", trace: [], done: false },
       ]);
 
+      let replyText = "";
       const handle = (event: AgentEvent | { type: "done"; history: ChatMessage[] } | { type: "error"; message: string }) => {
         switch (event.type) {
           case "text":
+            replyText += event.delta;
             update(genieId, (m) => ({ ...m, text: m.text + event.delta }));
             break;
           case "tool_call":
@@ -176,6 +181,7 @@ export default function ChatPage() {
           }
           case "done":
             setHistory(event.history);
+            speakRef.current(replyText);
             break;
           case "error":
             update(genieId, (m) => ({ ...m, error: event.message }));
@@ -216,6 +222,8 @@ export default function ChatPage() {
     },
     [busy, history],
   );
+  const voice = useVoice(send);
+  speakRef.current = voice.speak;
 
   const clearCart = async () => {
     try {
@@ -285,6 +293,7 @@ export default function ChatPage() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                voice.typed();
                 send(input);
               }}
             >
@@ -295,16 +304,18 @@ export default function ChatPage() {
                 id="message"
                 ref={inputRef}
                 rows={1}
-                value={input}
-                placeholder="What would you like to eat?"
+                value={voice.listening ? voice.interim : input}
+                placeholder={voice.listening ? "Listening… speak your order" : "What would you like to eat?"}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
+                    voice.typed();
                     send(input);
                   }
                 }}
               />
+              <VoiceControls voice={voice} disabled={busy} />
               <button className="btn btn-primary" type="submit" disabled={busy || !input.trim()}>
                 {busy ? "Working…" : "Send"}
               </button>

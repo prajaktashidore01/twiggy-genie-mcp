@@ -292,8 +292,12 @@ export function loadDishes(): Map<string, DatasetDish> {
   return new Map(list.map((d) => [d.id, d]));
 }
 
-export function loadIntents(): Intent[] {
-  return JSON.parse(readFileSync(`${DATA_DIR}/intents.json`, "utf8")) as Intent[];
+/** The 40 dataset intents, plus our 5 Hinglish ones (ids 101-105) when asked for. */
+export function loadIntents(options: { hinglish?: boolean } = {}): Intent[] {
+  const base = JSON.parse(readFileSync(`${DATA_DIR}/intents.json`, "utf8")) as Intent[];
+  if (!options.hinglish) return base;
+  const extra = JSON.parse(readFileSync(resolve(ROOT, "packages/evals/intents.hinglish.json"), "utf8")) as Intent[];
+  return [...base, ...extra];
 }
 
 /** Starts the Twiggy API in this process with a fresh in-memory database and the real dataset. */
@@ -301,6 +305,8 @@ export async function startLocalApi(): Promise<{ url: string; stop(): Promise<vo
   const { openDb } = await import("../../../apps/api/src/db/client.js");
   const { loadDataset, seedDatabase } = await import("../../../apps/api/src/seed/seed.js");
   const { createApp } = await import("../../../apps/api/src/app.js");
+  const { config } = await import("../../../apps/api/src/config.js");
+  config.weatherEnabled = false; // reproducible runs: the same suggestions whatever the weather
   const db = await openDb({ memory: true });
   await seedDatabase(db, await loadDataset(DATA_DIR));
   const server = createApp(db).listen(0);
@@ -350,7 +356,9 @@ async function main() {
   const model = createModel(config, combineHooks(pacing(tpm, log, Number(arg("rpm") ?? 8)), metering(usage)));
   const models = [config.model, ...(config.fallbackModels ?? []), config.backup ? `backup ${config.backup.model}` : ""].filter(Boolean).join(", ");
 
-  let intents = loadIntents();
+  // --hinglish (or EVAL_HINGLISH=1) adds the 5 Hinglish intents (101-105); --ids 101,102 picks them.
+  const hinglish = process.argv.includes("--hinglish") || process.env.EVAL_HINGLISH === "1" || /\b10[1-5]\b/.test(String(arg("ids") ?? process.env.EVAL_IDS ?? ""));
+  let intents = loadIntents({ hinglish });
   const ids = arg("ids")?.split(",").map(Number);
   if (ids) intents = intents.filter((i) => ids.includes(i.id));
   const limit = Number(arg("limit") ?? intents.length);

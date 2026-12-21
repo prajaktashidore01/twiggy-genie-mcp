@@ -7,6 +7,8 @@ import { AppError, type User } from "../domain/types.js";
 import { addToCart, clearCart, viewCart } from "../services/cart.js";
 import { getMenu, searchRestaurants } from "../services/catalog.js";
 import { addDemoHistory } from "../services/demo.js";
+import { userContext } from "../services/context.js";
+import { createGroupOrder, joinGroupOrder, previewGroupOrder, setGroupItem, viewGroupOrder } from "../services/groups.js";
 import { orderEvents, type OrderEvent } from "../services/events.js";
 import { cancelOrder, getOrder, listOrders, placeOrder, previewOrder } from "../services/orders.js";
 import {
@@ -106,6 +108,31 @@ export function apiRouter(db: Db): Router {
     // The judges' contract ({diet, allergens, city, budget}) is unchanged: no history by default.
     const history = req.body?.demo_history === true ? await addDemoHistory(db, user) : undefined;
     res.status(201).json({ token, user_id: user.id, ...(history ? { demo_history: history } : {}) });
+  }));
+
+  // Meal time and weather for suggestions (bonus); weather is null when unavailable.
+  router.get("/context", auth, wrap(async (req, res) => {
+    res.json(await userContext(req.user!));
+  }));
+
+  // ---- Group orders (bonus) ----
+  const groupBody = z.object({ restaurant_id: z.string().min(1) });
+  const groupItemBody = z.object({ dish_id: z.string().min(1), quantity: z.number().int().min(0).max(20) });
+  router.post("/groups", auth, wrap(async (req, res) => {
+    res.status(201).json(await createGroupOrder(db, req.user!, groupBody.parse(req.body).restaurant_id));
+  }));
+  router.get("/groups/:code", auth, wrap(async (req, res) => {
+    res.json(await viewGroupOrder(db, req.user!, String(req.params.code)));
+  }));
+  router.post("/groups/:code/join", auth, wrap(async (req, res) => {
+    res.json(await joinGroupOrder(db, req.user!, String(req.params.code)));
+  }));
+  router.put("/groups/:code/items", auth, wrap(async (req, res) => {
+    const body = groupItemBody.parse(req.body);
+    res.json(await setGroupItem(db, req.user!, String(req.params.code), body.dish_id, body.quantity));
+  }));
+  router.post("/groups/:code/preview", auth, wrap(async (req, res) => {
+    res.json(await previewGroupOrder(db, req.user!, String(req.params.code)));
   }));
 
   router.get("/me", auth, wrap(async (req, res) => {

@@ -147,6 +147,9 @@ export function compactForModel(name: string, data: Row): unknown {
       results,
       more_restaurants: Math.max(0, Number(data.total ?? 0) - results.length) || undefined,
       hidden_for_diet_or_allergies: data.hidden_for_your_diet_or_allergies,
+      // only when nothing matched: which single filter to relax
+      note: data.note,
+      try_without: data.try_without,
     });
   }
   if (name === "get_menu" && Array.isArray(data.dishes)) {

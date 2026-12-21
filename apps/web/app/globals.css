@@ -713,3 +713,162 @@ textarea {
     padding: 1.5rem;
   }
 }
+
+/* ---- Voice (bonus) ---- */
+.voice {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+.voice .btn {
+  padding-inline: 0.6rem;
+  font-size: 0.85rem;
+}
+.voice .mic.on {
+  background: var(--turmeric);
+  border-color: var(--turmeric-dark);
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice .mic.on {
+    animation: mic-pulse 1.2s ease-in-out infinite;
+  }
+}
+@keyframes mic-pulse {
+  50% {
+    box-shadow: 0 0 0 6px rgba(224, 161, 0, 0.25);
+  }
+}
+.voice-note {
+  align-self: center;
+  font-size: 0.75rem;
+  color: var(--ink-soft);
+}
+@media (max-width: 640px) {
+  .voice .lang,
+  .voice-note {
+    display: none;
+  }
+}
+
+/* ---- Group order page (bonus) ---- */
+.group {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 1.25rem;
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+}
+@media (max-width: 800px) {
+  .group {
+    grid-template-columns: 1fr;
+  }
+}
+.group header {
+  grid-column: 1 / -1;
+}
+.group h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.5rem;
+}
+.group .code {
+  font-family: ui-monospace, monospace;
+  font-size: 1.1rem;
+  letter-spacing: 0.15em;
+  background: var(--paper);
+  border: 1px dashed var(--leaf);
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-s);
+}
+.group .share {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.5rem;
+}
+.group section {
+  background: var(--paper);
+  border: 1px solid var(--steel);
+  border-radius: var(--radius-s);
+  padding: 1rem;
+}
+.group h2 {
+  font-size: 1rem;
+  margin: 0 0 0.75rem;
+}
+.group .menu-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--leaf-pale);
+}
+.group .menu-row:last-child {
+  border-bottom: 0;
+}
+.group .menu-row .what {
+  flex: 1;
+  min-width: 0;
+}
+.group .menu-row .meta {
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+.group .stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.group .stepper .btn {
+  padding: 0.2rem 0.6rem;
+}
+.group .stepper output {
+  min-width: 1.5rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.group .member {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--leaf-pale);
+}
+.group .member:last-child {
+  border-bottom: 0;
+}
+.group .member strong {
+  display: block;
+}
+.group .member ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+}
+.group .total {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 700;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 2px solid var(--ink);
+}
+.group .notice {
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+.group .error {
+  color: #9b2c1f;
+  font-size: 0.9rem;
+}
+.group label.ack {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  font-size: 0.9rem;
+  margin: 0.5rem 0;
+}
+.ticket .by {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--ink-soft);
+}

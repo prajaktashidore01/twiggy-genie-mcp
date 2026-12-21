@@ -9,8 +9,10 @@ import { after, before, describe, it } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createApp } from "../src/app.js";
+import { config } from "../src/config.js";
 import { openDb, type Db } from "../src/db/client.js";
 import { loadDataset, seedDatabase } from "../src/seed/seed.js";
+import { estimateEta, cartPrepMinutes } from "../src/domain/eta.js";
 
 const DATA_DIR = fileURLToPath(new URL("../../../data/twiggy_genie_v1", import.meta.url));
 const raw = {
@@ -23,6 +25,7 @@ let url = "";
 let close: () => Promise<void>;
 
 before(async () => {
+  config.weatherEnabled = false;
   db = await openDb({ memory: true });
   await seedDatabase(db, await loadDataset(DATA_DIR));
   const server = createApp(db).listen(0);
@@ -173,3 +176,73 @@ describe("intents.json traps", () => {
     await s.close();
   });
 });
+
+describe("search filters on the real dataset (M2)", () => {
+  const raw2 = {
+    restaurants: JSON.parse(readFileSync(`${DATA_DIR}/restaurants.json`, "utf8")) as { id: string; rating: number; cuisines?: string[] | string; lat: number; lng: number }[],
+    dishes: JSON.parse(readFileSync(`${DATA_DIR}/dishes.json`, "utf8")) as { id: string; price: number; spice_level: number; prep_minutes: number; veg_type: string }[],
+  };
+  const restaurantById = new Map(raw2.restaurants.map((r) => [r.id, r]));
+  const dishRaw = new Map(raw2.dishes.map((d) => [d.id, d]));
+
+  it("every result meets every filter at once: veg, cuisine, price, rating, spice and ETA", async () => {
+    const s = await mcpAs({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 2000 });
+    const filters = { veg_only: true, cuisine: "north indian", max_price: 350, min_rating: 4, min_spice: 2, max_eta_minutes: 40, limit: 20 };
+    const res = await s.call("search_restaurants", filters);
+    assert.equal(res.isError, false);
+    assert.ok(res.data.total > 0, "the combination still finds something in Bengaluru");
+    for (const r of res.data.results) {
+      assert.ok(r.is_open, r.name);
+      assert.ok(r.rating >= 4, `${r.name} rating ${r.rating}`);
+      assert.ok(r.cuisines.join(" ").toLowerCase().includes("north indian") || r.matching_dishes.every((d: any) => /north indian/i.test(d.cuisine ?? "")), r.name);
+      for (const d of r.matching_dishes) {
+        const original = dishRaw.get(d.dish_id)!;
+        assert.equal(original.veg_type, "veg", d.name);
+        assert.ok(d.price <= 350 && d.spice_level >= 2, d.name);
+        // the dish fits the time limit: its own prep + travel from this restaurant (city centre for the user)
+        const place = restaurantById.get(r.restaurant_id)!;
+        const eta = estimateEta(original.prep_minutes, { lat: place.lat, lng: place.lng }, { lat: 12.9716, lng: 77.5946 });
+        assert.ok(eta.totalMinutes <= 40, `${d.name}: ${eta.totalMinutes} min`);
+      }
+    }
+    await s.close();
+  });
+
+  it("ETA is prep time plus distance-based travel", async () => {
+    const s = await mcpAs({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 2000 });
+    await s.call("add_to_cart", { dish_id: "D0001", quantity: 1 });
+    const preview = await s.call("preview_order");
+    const dish = dishRaw.get("D0001")!;
+    const r = restaurantById.get((await db.query<{ restaurant_id: string }>("SELECT restaurant_id FROM dishes WHERE id = 'D0001'"))[0].restaurant_id)!;
+    // the eval user has no coordinates: the Bengaluru city centre stands in
+    const expected = estimateEta(cartPrepMinutes([dish.prep_minutes]), { lat: r.lat, lng: r.lng }, { lat: 12.9716, lng: 77.5946 });
+    assert.equal(preview.data.eta_minutes, expected.totalMinutes);
+    assert.equal(expected.totalMinutes, dish.prep_minutes + expected.travelMinutes);
+    assert.ok(expected.travelMinutes > 5, "travel includes distance, not just the handoff");
+    await s.close();
+  });
+
+  it("an empty search says which filter to relax, never diet or allergies", async () => {
+    const s = await mcpAs({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const res = await s.call("search_restaurants", { max_price: 120, min_spice: 5, min_rating: 4.8, max_eta_minutes: 15 });
+    assert.equal(res.isError, false);
+    assert.equal(res.data.total, 0);
+    assert.match(res.data.note, /Nothing matches/);
+    assert.ok(Array.isArray(res.data.try_without));
+    for (const t of res.data.try_without) {
+      assert.ok(["max_price", "min_spice", "min_rating", "max_eta_minutes"].includes(t.filter), t.filter);
+      const relaxed = await s.call("search_restaurants", { max_price: 120, min_spice: 5, min_rating: 4.8, max_eta_minutes: 15, [t.filter]: undefined });
+      assert.equal(relaxed.data.total, t.results, `dropping ${t.filter} really finds ${t.results}`);
+    }
+    await s.close();
+  });
+
+  it("a city with nothing for the user explains instead of returning a bare empty list", async () => {
+    const s = await mcpAs({ diet: "veg", allergens: [], city: "Atlantis", budget: 500 });
+    const res = await s.call("search_restaurants", {});
+    assert.equal(res.data.total, 0);
+    assert.match(res.data.note, /diet and allergies|Nothing/);
+    await s.close();
+  });
+});
+

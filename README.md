@@ -149,6 +149,8 @@ Transport: Streamable HTTP, URL `https://twiggy-genie-e0ua.onrender.com/mcp` (or
 
 Every tool has a typed input and output schema. Errors come back as tool errors with a stable code (`DISH_NOT_ALLOWED`, `RESTAURANT_CLOSED`, `CART_CHANGED`, `ACK_REQUIRED`, ...) so the agent can tell the user what happened.
 
+Group orders add four more tools on top of the required eight: `start_group_order`, `view_group_order`, `add_to_group_order` and `preview_group_order` (see Bonus features).
+
 ## Guardrails (enforced in code)
 
 - **Allergens:** a dish is blocked if its allergen field or its name mentions the allergen (`"Peanut Chaat"` with an empty allergen list is still blocked). Text can only make a dish *less* allowed, never more.
@@ -184,6 +186,33 @@ Genie is Twiggy's own chat app. It uses the same 8 MCP tools as Claude or Cursor
 - **Preference memory (G2):** Genie reads your past orders. After two from the same place, "the usual" or a vague request gets "Your usual from Chaat Hub 1?".
 - **Model is a setting:** Gemini (`gemini-3.8-flash`, through `@ai-sdk/google`) by default; Groq (`@ai-sdk/groq`) or any OpenAI-compatible API by changing `LLM_BASE_URL` and `LLM_MODEL` (the provider is picked from the URL, or set `LLM_PROVIDER`). When the model is busy (503), rate-limited (429) or slow, Genie retries once, tries `LLM_FALLBACK_MODELS`, and after about 40 seconds switches to a backup provider (`LLM_BACKUP_*`, for example Groq), so a busy Gemini doesn't stop an order. A used-up **daily** quota is not retried: Genie moves straight to the next model, since each has its own quota.
 
+## Bonus features
+
+All four bonus ideas from the brief are built, tested and live.
+
+| Feature | Try it | How it works |
+|---|---|---|
+| **Hinglish** | "kuch spicy chahiye 300 ke andar", then "haan kar do" | Genie replies in Hinglish when you write it. The confirmation gate understands Hinglish and Hindi yeses and no's ("haan", "kar do", "nahi", "ruko", "हाँ कर दो"). 5 Hinglish intents (101 to 105) run in the eval with `--hinglish`. |
+| **Voice ordering** | Mic button next to Send (Chrome or Edge) | Speech in through the browser's speech recognition, in English (India) or Hindi; replies read aloud after you speak, with a mute switch. A spoken yes goes through the same gate as a typed one. No extra service or key. |
+| **Group orders** | Ask Genie to "start a group order", or `POST /api/groups` | The host gets a share link (`/group/<code>`). Friends sign in and add their own dishes, each checked against **their own** diet and allergies. Only the host previews and places, with a normal confirmation id that is refused if anyone changed their items after the preview. |
+| **Time and weather suggestions** | "I'm hungry" | Genie knows the meal time in India (breakfast, lunch, evening snacks, dinner, late night) and the current weather in your city (Open-Meteo, free, no key) and suggests to match: pakoras when it rains, light food in the heat. If the weather service is down, it's simply left out. |
+
+Also from the good-to-haves: streaming replies with a tool trace (G1), "your usual" from past orders (G2; the demo profile starts with two past orders), and live order tracking over server-sent events (G3).
+
+## Requirements checklist
+
+| Requirement | Where |
+|---|---|
+| `POST /api/eval/token` contract | `apps/api/src/http/routes.ts`, tested in `api.test.ts` |
+| M1 auth and profile (address, diet, allergens, budget; per-user carts and orders) | `services/users.ts`; isolation tests in `api.test.ts` and `mcp.test.ts` |
+| M2 search filters, ETA = prep + travel, simulated lifecycle, closed restaurants | `services/catalog.ts`, `domain/eta.ts`, `domain/lifecycle.ts`; real-dataset tests in `dataset.test.ts` |
+| M3 MCP over Streamable HTTP, typed schemas, per-user auth, no order without a valid unexpired preview id | `mcp/server.ts`, `services/orders.ts`; `mcp.test.ts` |
+| M4 multi-turn edits, one clarifying question, preview then yes | `packages/agent` (`prompt.ts`, `gate.ts`); `agent.test.ts` |
+| M5 allergen, diet, ₹2,000 second yes, over-budget agreement, injected text | `domain/guardrails.ts`, `domain/injection.ts`, `services/orders.ts`, `gate.ts` |
+| M6 evals: 25+ intents, success, violations, tool calls, latency, cost | `packages/evals`; results below |
+| G1 streaming and tool trace, G2 preference memory, G3 live tracking | `apps/web`, `prompt.ts`, `/api/orders/events` |
+| Bonus: Hinglish, voice, group orders, time and weather | see Bonus features |
+
 ## Deployment
 
 - **API + MCP server:** Render (free web service, Singapore), Postgres on Neon (Singapore). The API seeds the dataset by itself on first start against an empty database. Settings: `DATABASE_URL`, `JWT_SECRET`, `NODE_ENV=production`, `PUBLIC_URL`.
@@ -200,6 +229,7 @@ Genie is Twiggy's own chat app. It uses the same 8 MCP tools as Claude or Cursor
 npm run evals                    # all 40 intents in data/twiggy_genie_v1/intents.json
 npm run evals -- --ids 1,5,6     # some of them
 npm run evals -- --api https://twiggy-genie-e0ua.onrender.com   # against the live API
+npm run evals -- --hinglish      # also the 5 Hinglish intents (ids 101-105)
 ```
 
 Each run starts its own API with a fresh in-memory database and the real dataset, then sends every intent through Genie (the same agent as the web app, same `LLM_*` settings) with a scripted user: it says yes to a preview, confirms again above ₹2,000, and answers any other question with "you choose". Every `expect` rule is checked against the dataset's own diet and allergen fields, not the API's guardrail code. Results go to `evals/results/latest.md` (per intent, with failure transcripts) and the summary below.

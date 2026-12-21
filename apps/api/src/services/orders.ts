@@ -14,6 +14,7 @@ import { CANCELLABLE, simulatedMinutes, statusAfter, stepsBetween, timeline } fr
 import { AppError, type Dish, type OrderStatus, type Restaurant, type User } from "../domain/types.js";
 import { viewCart, type CartLine } from "./cart.js";
 import { orderEvents } from "./events.js";
+import { lockGroupForOrder } from "./groups.js";
 
 // Things the user must explicitly agree to before place_order works (enforced here, for every
 // MCP client): totals above ₹2,000 (M5, a second yes) and totals above the user's own budget
@@ -55,7 +56,7 @@ async function assertOrderable(q: Queryable, user: User, now: Date) {
   return { cart, restaurant, dishes };
 }
 
-function acksNeeded(total: number, budget: number): Ack[] {
+export function acksNeeded(total: number, budget: number): Ack[] {
   const needs: Ack[] = [];
   if (total > config.highValueRupees) needs.push("HIGH_VALUE");
   if (total > budget) needs.push("OVER_BUDGET");
@@ -130,6 +131,7 @@ export async function placeOrder(db: Db, user: User, confirmationId: string, ack
       needs_ack: Ack[];
       expires_at: Date;
       used_at: Date | null;
+      group_order_id: string | null;
     }>("SELECT * FROM order_confirmations WHERE id = $1 AND user_id = $2 FOR UPDATE", [confirmationId, user.id]);
 
     if (!confirmation) throw new AppError("INVALID_CONFIRMATION", "Unknown confirmation id. Call preview_order first.", 404);
@@ -144,9 +146,17 @@ export async function placeOrder(db: Db, user: User, confirmationId: string, ack
       });
     }
 
-    const { cart, restaurant } = await assertOrderable(q, user, now);
-    if (cart.version !== confirmation.cart_version) {
-      throw new AppError("CART_CHANGED", "The cart changed after the preview. Call preview_order again and show the new preview.", 409);
+    // A group order's preview is tied to the group's items; a normal one to the user's cart.
+    const group = confirmation.group_order_id ? await lockGroupForOrder(q, confirmation.group_order_id, confirmation.cart_version, now) : null;
+    let restaurant: Restaurant;
+    if (group) {
+      restaurant = group.restaurant;
+    } else {
+      const checked = await assertOrderable(q, user, now);
+      if (checked.cart.version !== confirmation.cart_version) {
+        throw new AppError("CART_CHANGED", "The cart changed after the preview. Call preview_order again and show the new preview.", 409);
+      }
+      restaurant = checked.restaurant;
     }
 
     const s = confirmation.snapshot;
@@ -158,8 +168,12 @@ export async function placeOrder(db: Db, user: User, confirmationId: string, ack
     );
     await q.query("UPDATE order_confirmations SET used_at = $2 WHERE id = $1", [confirmation.id, now]);
     await q.query("INSERT INTO order_events (order_id, status, at) VALUES ($1, 'PLACED', $2)", [created.id, now]);
-    await q.query("DELETE FROM cart_items WHERE user_id = $1", [user.id]);
-    await q.query("UPDATE carts SET restaurant_id = NULL, version = version + 1, updated_at = now() WHERE user_id = $1", [user.id]);
+    if (group) {
+      await q.query("UPDATE group_orders SET status = 'ORDERED', order_id = $2 WHERE id = $1", [group.group.id, created.id]);
+    } else {
+      await q.query("DELETE FROM cart_items WHERE user_id = $1", [user.id]);
+      await q.query("UPDATE carts SET restaurant_id = NULL, version = version + 1, updated_at = now() WHERE user_id = $1", [user.id]);
+    }
     return created.id;
   });
   const placed = await getOrder(db, user, order, now);

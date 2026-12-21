@@ -27,6 +27,10 @@ export const config = {
   publicUrl: process.env.PUBLIC_URL ?? `http://localhost:${num("PORT", 4000)}`,
   // POST /api/eval/token creates users without a password. Keep it on for the judges' tests.
   evalTokenEnabled: (process.env.EVAL_TOKEN_ENABLED ?? "true") === "true",
+  // Weather-based suggestions (Open-Meteo, free, no key). Tests switch it off.
+  weatherEnabled: (process.env.WEATHER_ENABLED ?? "true") === "true",
+  // Genie's web address, for group-order share links (WEB_URL on Render).
+  webUrl: (process.env.WEB_URL ?? "https://twiggy-genie-pearl.vercel.app").replace(/\/$/, ""),
   // /mcp calls allowed per user per minute (a full order is about 6 to 10 calls).
   mcpRateLimitPerMinute: num("MCP_RATE_LIMIT_PER_MINUTE", 240),
 

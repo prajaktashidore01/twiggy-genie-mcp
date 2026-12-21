@@ -1,5 +1,6 @@
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/app.js";
+import { config } from "../src/config.js";
 import { openDb, type Db } from "../src/db/client.js";
 import { loadDataset, SAMPLE_DIR, seedDatabase } from "../src/seed/seed.js";
 
@@ -14,6 +15,7 @@ export interface Harness {
 }
 
 export async function startHarness(): Promise<Harness> {
+  config.weatherEnabled = false; // no network in tests
   const db = await openDb({ memory: true });
   await seedDatabase(db, await loadDataset(SAMPLE_DIR));
   const server = createApp(db).listen(0);
