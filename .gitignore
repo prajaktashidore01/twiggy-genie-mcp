@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.next/
+.env
+.env.*
+!.env.example
+# local database used when DATABASE_URL is not set
+.data/
+# raw dataset download (seed reads it from data/)
+data/*.zip
+coverage/
+*.log
+.DS_Store

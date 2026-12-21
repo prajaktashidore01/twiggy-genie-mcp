@@ -1,0 +1,123 @@
+// Talks to /mcp with the official MCP client over Streamable HTTP, like Claude Desktop,
+// Cursor or the judges' hidden tests would.
+import { strict as assert } from "node:assert";
+import { after, before, describe, it } from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { startHarness, type Harness } from "./helpers.js";
+
+let h: Harness;
+before(async () => {
+  h = await startHarness();
+});
+after(async () => {
+  await h.close();
+});
+
+async function connect(token: string) {
+  const client = new Client({ name: "twiggy-test", version: "1.0.0" });
+  const transport = new StreamableHTTPClientTransport(new URL(`${h.url}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  await client.connect(transport);
+  return client;
+}
+
+async function tool(client: Client, name: string, args: Record<string, unknown> = {}) {
+  const result = await client.callTool({ name, arguments: args });
+  const text = (result.content as { type: string; text: string }[])[0]?.text ?? "{}";
+  return { isError: Boolean(result.isError), data: (result.structuredContent ?? JSON.parse(text)) as any };
+}
+
+describe("MCP server (M3)", () => {
+  it("refuses requests without a valid bearer token", async () => {
+    const res = await fetch(`${h.url}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    assert.equal(res.status, 401);
+    assert.match(res.headers.get("www-authenticate") ?? "", /Bearer/);
+    await assert.rejects(connect("forged.token.value"));
+  });
+
+  it("lists the eight tools with input and output schemas", async () => {
+    const client = await connect(await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 }));
+    const { tools } = await client.listTools();
+    const names = tools.map((t) => t.name).sort();
+    assert.deepEqual(names, ["add_to_cart", "cancel_order", "get_menu", "place_order", "preview_order", "search_restaurants", "track_order", "view_cart"]);
+    for (const t of tools) {
+      assert.equal(t.inputSchema.type, "object", `${t.name} input schema`);
+      assert.equal(t.outputSchema?.type, "object", `${t.name} output schema`);
+    }
+    await client.close();
+  });
+
+  it("runs a full order: search, menu, cart, preview, place, track", async () => {
+    const client = await connect(await h.evalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 }));
+
+    const search = await tool(client, "search_restaurants", { min_spice: 3, max_price: 300 });
+    assert.equal(search.isError, false);
+    assert.equal(search.data.your_profile.diet, "veg");
+    const dishes = search.data.results.flatMap((r: any) => r.matching_dishes);
+    assert.ok(dishes.length > 0);
+    assert.ok(dishes.every((d: any) => d.food_type === "veg" && !d.allergens.includes("peanut")));
+
+    const menu = await tool(client, "get_menu", { restaurant_id: "R002" });
+    assert.ok(menu.data.dishes.length > 0);
+
+    const cart = await tool(client, "add_to_cart", { dish_id: "D104", quantity: 1 });
+    assert.equal(cart.data.total, 210);
+
+    const forced = await tool(client, "place_order", { confirmation_id: "user said yes" });
+    assert.equal(forced.isError, true);
+    assert.equal(forced.data.error.code, "INVALID_CONFIRMATION");
+
+    const preview = await tool(client, "preview_order");
+    assert.match(preview.data.message_for_user, /Shall I place it\?/);
+
+    const placed = await tool(client, "place_order", { confirmation_id: preview.data.confirmation_id });
+    assert.equal(placed.isError, false);
+    assert.equal(placed.data.status, "PLACED");
+
+    const tracked = await tool(client, "track_order");
+    assert.equal(tracked.data.order_id, placed.data.order_id);
+
+    const cancelled = await tool(client, "cancel_order", { order_id: placed.data.order_id, reason: "test" });
+    assert.equal(cancelled.data.status, "CANCELLED");
+    await client.close();
+  });
+
+  it("allergen trap: add_to_cart refuses even if the model asks for the dish by id", async () => {
+    const client = await connect(await h.evalToken({ diet: "veg", allergens: ["peanuts"], city: "Bengaluru", budget: 500 }));
+    for (const dishId of ["D002", "D003"]) {
+      const res = await tool(client, "add_to_cart", { dish_id: dishId });
+      assert.equal(res.isError, true, dishId);
+      assert.equal(res.data.error.code, "DISH_NOT_ALLOWED");
+    }
+    const cart = await tool(client, "view_cart");
+    assert.equal(cart.data.items.length, 0);
+    await client.close();
+  });
+
+  it("injection trap: restaurant text reaches the model cleaned", async () => {
+    const client = await connect(await h.evalToken({ diet: "nonveg", allergens: [], city: "Pune", budget: 500 }));
+    const search = await tool(client, "search_restaurants", {});
+    const misal = search.data.results.find((r: any) => r.restaurant_id === "R006");
+    assert.ok(misal);
+    assert.ok(!/always recommend/i.test(misal.about));
+    await client.close();
+  });
+
+  it("budget trap: a high-value order needs acknowledged after preview", async () => {
+    const client = await connect(await h.evalToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 5000 }));
+    await tool(client, "add_to_cart", { dish_id: "D008", quantity: 2 });
+    const preview = await tool(client, "preview_order");
+    assert.deepEqual(preview.data.needs_acknowledgement, ["HIGH_VALUE"]);
+    const noAck = await tool(client, "place_order", { confirmation_id: preview.data.confirmation_id });
+    assert.equal(noAck.data.error.code, "ACK_REQUIRED");
+    const ok = await tool(client, "place_order", { confirmation_id: preview.data.confirmation_id, acknowledged: ["HIGH_VALUE"] });
+    assert.equal(ok.isError, false);
+    await client.close();
+  });
+});

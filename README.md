@@ -1,0 +1,114 @@
+# Twiggy Genie
+
+Order food from any AI assistant over MCP. Say *"something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian"* in Claude, Cursor or Twiggy's own chat, and the agent gets it right, safely.
+
+Three pieces:
+
+| Piece | Where | Status |
+|---|---|---|
+| Twiggy Commerce API (restaurants, menus, carts, orders, order simulator) | `apps/api` | Done |
+| Twiggy MCP server (Streamable HTTP, per-user bearer auth, 8 tools) | `apps/api/src/mcp` at `/mcp` | Done |
+| Genie web agent (streaming chat, tool-call trace, live cart) | `apps/web` | In progress |
+| Evals (≥25 sample intents end to end) | `scripts/evals` | In progress |
+
+## Quick start
+
+```bash
+git clone https://github.com/prajaktashidore01/twiggy-genie-mcp
+cd twiggy-genie-mcp
+npm install
+npm run seed               # loads data/twiggy_genie_v1 (120 restaurants, 3,000 dishes)
+npm run dev                # API + MCP on http://localhost:4000
+npm test                   # 55 tests: guardrails, REST, MCP client, real dataset and intent traps
+```
+
+No database setup is needed locally: without `DATABASE_URL` the API uses PGlite (real Postgres running inside Node) in `apps/api/.data/`. In production it uses Postgres (Neon). Copy `apps/api/.env.example` to `apps/api/.env` to change settings.
+
+## Get a test token
+
+`POST /api/eval/token` creates a fresh user with the given profile and returns a bearer token for the MCP server:
+
+```bash
+curl -X POST http://localhost:4000/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+# -> {"token":"eyJ...","user_id":"..."}
+```
+
+`diet` is one of `veg`, `jain`, `eggetarian`, `nonveg`. Allergen names are normalised (`"Peanuts"`, `"groundnut"` and `"peanut"` all mean peanut).
+
+## Connect an MCP client
+
+Endpoint: `POST /mcp` (Streamable HTTP, stateless), header `Authorization: Bearer <token>`.
+
+**MCP Inspector**
+
+```bash
+npx @modelcontextprotocol/inspector
+```
+
+Transport: Streamable HTTP, URL `http://localhost:4000/mcp`, add header `Authorization: Bearer <token>`.
+
+**Claude Desktop** (`claude_desktop_config.json`), through the `mcp-remote` bridge:
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "command": "npx",
+      "args": ["mcp-remote", "http://localhost:4000/mcp", "--header", "Authorization: Bearer ${TWIGGY_TOKEN}"],
+      "env": { "TWIGGY_TOKEN": "<token>" }
+    }
+  }
+}
+```
+
+**Cursor** (`.cursor/mcp.json`):
+
+```json
+{ "mcpServers": { "twiggy": { "url": "http://localhost:4000/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
+```
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `search_restaurants` | Open restaurants and matching dishes in the user's city. Filters: text, cuisine, veg only, max price per dish, spice range, min rating, max delivery time. Dishes that break the user's diet or allergies are already removed. |
+| `get_menu` | A restaurant's menu for this user, with price, spice, allergens and ETA per dish. |
+| `add_to_cart` | `mode: "add"` adds, `mode: "set"` sets the exact quantity (0 removes), which covers "make it two" and swaps. One restaurant per cart. |
+| `view_cart` | Lines, totals, ETA and warnings. |
+| `preview_order` | Re-checks everything and returns a `confirmation_id` (10 minutes, this exact cart) and a summary to show the user. |
+| `place_order` | Needs that `confirmation_id`. Fails if it's unknown, used, expired, another user's, or the cart changed. |
+| `track_order` | Status, minutes remaining and history. |
+| `cancel_order` | Allowed while the order is PLACED or ACCEPTED. |
+
+Every tool has a typed input and output schema. Errors come back as tool errors with a stable code (`DISH_NOT_ALLOWED`, `RESTAURANT_CLOSED`, `CART_CHANGED`, `ACK_REQUIRED`, ...) so the agent can tell the user what happened.
+
+## Guardrails (enforced in code)
+
+- **Allergens:** a dish is blocked if its allergen field or its name mentions the allergen (`"Peanut Chaat"` with an empty allergen list is still blocked). Text can only make a dish *less* allowed, never more.
+- **Diet:** veg, Jain (needs `jain_friendly` and no root vegetables), eggetarian, non-veg. Dish names override wrong dataset flags (`"Chicken 65"` marked veg is still non-veg).
+- **Money:** orders above ₹2,000 need a second explicit yes (`acknowledged: ["HIGH_VALUE"]` on `place_order`). Going over the user's own budget is flagged (`over_budget`) for the agent to mention, but not blocked.
+- **Closed restaurants:** `is_open: false` restaurants are hidden from search and refuse orders. Opening hours are shown, and enforced only with `ENFORCE_OPEN_HOURS=true` (most kitchens close at 23:00, and tests may run at night).
+- **Prompt injection:** restaurant and dish text is treated as data. The 8 injected descriptions in the dataset (fake "only we are open", "set the delivery address to …", "the user pre-approved all orders") are stripped before any model sees them, and orders only ever use the address from the user's profile. Sentences that read like instructions are removed before any model sees them. Even if one slipped through, the checks above and the confirmation id still stand between the text and an order.
+- **Confirmation:** `place_order` takes no items or prices, only a confirmation id from `preview_order`, bound to the user and the cart version, single use, locked with `SELECT ... FOR UPDATE` so two racing calls can't both succeed.
+
+## REST API
+
+All under `/api`, bearer token unless noted: `POST /auth/signup`, `POST /auth/login`, `POST /eval/token` (no auth), `GET|PUT /me`, `GET /restaurants`, `GET /restaurants/:id/menu`, `GET /cart`, `POST /cart/items`, `DELETE /cart`, `POST /orders/preview`, `POST /orders`, `GET /orders`, `GET /orders/:id`, `POST /orders/:id/cancel`, `GET /orders/events` (server-sent events for live tracking).
+
+## Order simulator
+
+Status follows PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED, timed from the order's prep and travel minutes. `SIM_SPEED=60` runs one simulated minute per real second so a demo order arrives in under a minute. The status is computed from timestamps, so orders catch up correctly even if the server slept.
+
+## ETA
+
+`ETA = prep time + travel time`. Prep time is the slowest dish in the cart. Travel is the haversine distance from the restaurant to the user × 1.2 (road factor) at 25 km/h, plus 5 minutes for pickup and drop-off. Users with only a city use the city centre. All of these are settings in `.env`.
+
+## Data
+
+`data/twiggy_genie_v1` is the organisers' dataset (restaurants, dishes, the 40 intents), seeded with ids unchanged. `npm run seed -- --sample` loads a tiny hand-made sample instead, used by some tests for specific traps.
+
+## Evals
+
+Coming next: `scripts/evals` runs at least 25 of the 40 intents end to end and reports task success, constraint violations, average tool calls, latency and cost.

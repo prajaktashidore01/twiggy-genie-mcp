@@ -1,0 +1,17 @@
+{
+  "name": "twiggy-genie",
+  "private": true,
+  "description": "Twiggy Genie: order food from any AI assistant over MCP",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w apps/api",
+    "seed": "npm run seed -w apps/api",
+    "test": "npm test -w apps/api",
+    "typecheck": "npm run typecheck -w apps/api"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

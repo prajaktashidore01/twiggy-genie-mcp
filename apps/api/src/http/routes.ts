@@ -1,0 +1,212 @@
+import { Router, type NextFunction, type Request, type Response } from "express";
+import { rateLimit } from "express-rate-limit";
+import { z, ZodError } from "zod";
+import { config } from "../config.js";
+import type { Db } from "../db/client.js";
+import { AppError, type User } from "../domain/types.js";
+import { addToCart, clearCart, viewCart } from "../services/cart.js";
+import { getMenu, searchRestaurants } from "../services/catalog.js";
+import { orderEvents, type OrderEvent } from "../services/events.js";
+import { cancelOrder, getOrder, listOrders, placeOrder, previewOrder } from "../services/orders.js";
+import {
+  createEvalUser,
+  evalProfileSchema,
+  getUser,
+  login,
+  profileSchema,
+  signup,
+  signupSchema,
+  updateProfile,
+  verifyToken,
+} from "../services/users.js";
+
+declare module "express-serve-static-core" {
+  interface Request {
+    user?: User;
+  }
+}
+
+type Handler = (req: Request, res: Response) => Promise<unknown>;
+const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
+
+export function bearerToken(req: Request): string | null {
+  const header = req.headers.authorization ?? "";
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  return match ? match[1].trim() : null;
+}
+
+/** Reads the bearer token, loads the user into req.user, or fails with 401. */
+function authenticate(db: Db) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const token = bearerToken(req) ?? (typeof req.query.token === "string" ? req.query.token : null);
+    if (!token) return next(new AppError("UNAUTHORIZED", "Send Authorization: Bearer <token>.", 401));
+    let userId: string;
+    try {
+      userId = verifyToken(token);
+    } catch (error) {
+      return next(error);
+    }
+    getUser(db, userId)
+      .then((user) => {
+        req.user = user;
+        next();
+      })
+      .catch(next);
+  };
+}
+
+const searchQuery = z.object({
+  q: z.string().max(100).optional(),
+  cuisine: z.string().max(40).optional(),
+  veg_only: z.enum(["true", "false"]).optional(),
+  max_price: z.coerce.number().positive().optional(),
+  min_rating: z.coerce.number().min(0).max(5).optional(),
+  max_eta: z.coerce.number().positive().optional(),
+  min_spice: z.coerce.number().int().min(0).max(5).optional(),
+  max_spice: z.coerce.number().int().min(0).max(5).optional(),
+  city: z.string().max(60).optional(),
+  include_closed: z.enum(["true", "false"]).optional(),
+  limit: z.coerce.number().int().min(1).max(20).optional(),
+});
+
+const cartItemBody = z.object({
+  dish_id: z.string().min(1),
+  quantity: z.number().int().min(0).max(20).default(1),
+  mode: z.enum(["add", "set"]).default("add"),
+  note: z.string().max(140).optional(),
+  replace_cart: z.boolean().default(false),
+});
+
+export function apiRouter(db: Db): Router {
+  const router = Router();
+  const auth = authenticate(db);
+  const strict = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false });
+
+  router.get("/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  // ---- Auth (M1) ----
+  router.post("/auth/signup", strict, wrap(async (req, res) => {
+    const { user, token } = await signup(db, signupSchema.parse(req.body));
+    res.status(201).json({ user, token });
+  }));
+
+  router.post("/auth/login", strict, wrap(async (req, res) => {
+    const body = z.object({ email: z.string(), password: z.string() }).parse(req.body);
+    res.json(await login(db, body.email, body.password));
+  }));
+
+  // Required contract for the automated tests: a fresh user with this profile.
+  router.post("/eval/token", strict, wrap(async (req, res) => {
+    if (!config.evalTokenEnabled) throw new AppError("DISABLED", "Eval tokens are disabled on this server.", 403);
+    const { token, user } = await createEvalUser(db, evalProfileSchema.parse(req.body ?? {}));
+    res.status(201).json({ token, user_id: user.id });
+  }));
+
+  router.get("/me", auth, wrap(async (req, res) => {
+    res.json({ user: req.user });
+  }));
+
+  router.put("/me", auth, wrap(async (req, res) => {
+    res.json({ user: await updateProfile(db, req.user!.id, profileSchema.parse(req.body)) });
+  }));
+
+  // ---- Catalogue (M2) ----
+  router.get("/restaurants", auth, wrap(async (req, res) => {
+    const q = searchQuery.parse(req.query);
+    res.json(
+      await searchRestaurants(db, req.user!, {
+        query: q.q,
+        cuisine: q.cuisine,
+        vegOnly: q.veg_only === "true",
+        maxPrice: q.max_price,
+        minRating: q.min_rating,
+        maxEtaMinutes: q.max_eta,
+        minSpice: q.min_spice,
+        maxSpice: q.max_spice,
+        city: q.city,
+        includeClosed: q.include_closed === "true",
+        limit: q.limit,
+      }),
+    );
+  }));
+
+  router.get("/restaurants/:id/menu", auth, wrap(async (req, res) => {
+    res.json(await getMenu(db, req.user!, String(req.params.id), { includeNotAllowed: req.query.all === "true" }));
+  }));
+
+  // ---- Cart ----
+  router.get("/cart", auth, wrap(async (req, res) => {
+    res.json(await viewCart(db, req.user!));
+  }));
+
+  router.post("/cart/items", auth, wrap(async (req, res) => {
+    const body = cartItemBody.parse(req.body);
+    res.json(await addToCart(db, req.user!, { dishId: body.dish_id, quantity: body.quantity, mode: body.mode, note: body.note, replaceCart: body.replace_cart }));
+  }));
+
+  router.delete("/cart", auth, wrap(async (req, res) => {
+    res.json(await clearCart(db, req.user!));
+  }));
+
+  // ---- Orders ----
+  router.post("/orders/preview", auth, wrap(async (req, res) => {
+    res.json(await previewOrder(db, req.user!));
+  }));
+
+  router.post("/orders", auth, wrap(async (req, res) => {
+    const body = z.object({ confirmation_id: z.string(), acknowledged: z.array(z.string()).default([]) }).parse(req.body);
+    res.status(201).json(await placeOrder(db, req.user!, body.confirmation_id, body.acknowledged));
+  }));
+
+  router.get("/orders", auth, wrap(async (req, res) => {
+    res.json({ orders: await listOrders(db, req.user!) });
+  }));
+
+  // Live tracking (G3): server-sent events for this user's orders. EventSource can't set
+  // headers, so this one route also accepts ?token=.
+  router.get("/orders/events", auth, (req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+    res.write(": connected\n\n");
+    const onEvent = (event: OrderEvent) => {
+      if (event.userId !== req.user!.id) return;
+      res.write(`event: order\ndata: ${JSON.stringify({ order_id: event.orderId, status: event.status })}\n\n`);
+    };
+    const keepAlive = setInterval(() => res.write(": ping\n\n"), 25_000);
+    orderEvents.on("order", onEvent);
+    req.on("close", () => {
+      clearInterval(keepAlive);
+      orderEvents.off("order", onEvent);
+    });
+  });
+
+  router.get("/orders/:id", auth, wrap(async (req, res) => {
+    res.json(await getOrder(db, req.user!, String(req.params.id)));
+  }));
+
+  router.post("/orders/:id/cancel", auth, wrap(async (req, res) => {
+    const body = z.object({ reason: z.string().max(200).optional() }).parse(req.body ?? {});
+    res.json(await cancelOrder(db, req.user!, String(req.params.id), body.reason));
+  }));
+
+  return router;
+}
+
+/** Turns errors into { error: { code, message, details } } JSON. */
+export function errorHandler(error: unknown, _req: Request, res: Response, _next: NextFunction) {
+  if (error instanceof AppError) {
+    res.status(error.status).json({ error: { code: error.code, message: error.message, details: error.details ?? null } });
+    return;
+  }
+  if (error instanceof ZodError) {
+    res.status(400).json({ error: { code: "BAD_REQUEST", message: "Invalid input.", details: error.flatten() } });
+    return;
+  }
+  if (error && typeof error === "object" && "type" in error && error.type === "entity.parse.failed") {
+    res.status(400).json({ error: { code: "BAD_JSON", message: "The request body is not valid JSON.", details: null } });
+    return;
+  }
+  console.error(error);
+  res.status(500).json({ error: { code: "INTERNAL", message: "Something went wrong.", details: null } });
+}
