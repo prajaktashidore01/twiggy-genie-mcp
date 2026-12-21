@@ -11,3 +11,5 @@ data/*.zip
 coverage/
 *.log
 .DS_Store
+# TypeScript build caches
+*.tsbuildinfo

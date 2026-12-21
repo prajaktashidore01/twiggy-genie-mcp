@@ -208,6 +208,17 @@ describe("search filters on the real dataset (M2)", () => {
     await s.close();
   });
 
+  it("a time limit applies to every dish shown, and to the restaurant's own ETA", async () => {
+    const s = await mcpAs({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 2000 });
+    const res = await s.call("search_restaurants", { max_eta_minutes: 30, limit: 20 });
+    assert.ok(res.data.total > 0);
+    for (const r of res.data.results) {
+      assert.ok(r.eta_minutes <= 30, `${r.name}: restaurant ETA ${r.eta_minutes}`);
+      for (const d of r.matching_dishes) assert.ok(d.eta_minutes <= 30, `${r.name} / ${d.name}: ${d.eta_minutes} min`);
+    }
+    await s.close();
+  });
+
   it("ETA is prep time plus distance-based travel", async () => {
     const s = await mcpAs({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 2000 });
     await s.call("add_to_cart", { dish_id: "D0001", quantity: 1 });

@@ -43,6 +43,17 @@ describe("auth and profile (M1)", () => {
     assert.deepEqual([user.diet, user.allergens, user.city, user.budget], ["eggetarian", ["dairy"], "Pune", 300]);
   });
 
+  it("a token in the URL only works for the live-tracking stream", async () => {
+    const token = await h.evalToken(NONVEG);
+    assert.equal((await h.call("GET", `/api/me?token=${token}`)).status, 401);
+    assert.equal((await h.call("GET", "/api/me", token)).status, 200);
+  });
+
+  it("test harnesses can create many test users quickly", async () => {
+    const statuses = await Promise.all(Array.from({ length: 40 }, () => h.call("POST", "/api/eval/token", undefined, NONVEG).then((r) => r.status)));
+    assert.ok(statuses.every((s) => s === 201), `got ${[...new Set(statuses)].join(", ")}`);
+  });
+
   it("rejects missing and bad tokens", async () => {
     assert.equal((await h.call("GET", "/api/cart")).status, 401);
     assert.equal((await h.call("GET", "/api/cart", "not-a-token")).status, 401);
@@ -176,6 +187,20 @@ describe("confirmation flow", () => {
     assert.equal((await h.call("GET", "/api/orders", token)).body.orders.length, 0, "nothing ordered without the agreement");
     const ok = await h.call("POST", "/api/orders", token, { confirmation_id: preview.confirmation_id, acknowledged: ["OVER_BUDGET"] });
     assert.equal(ok.status, 201);
+  });
+
+  it("BUDGET_ACK_REQUIRED=false turns over-budget into a warning only", async () => {
+    config.budgetAckRequired = false;
+    try {
+      const token = await h.evalToken({ ...NONVEG, budget: 300 });
+      await h.call("POST", "/api/cart/items", token, { dish_id: "D001", quantity: 2 }); // ₹520
+      const preview = (await h.call("POST", "/api/orders/preview", token)).body;
+      assert.deepEqual(preview.needs_acknowledgement, []);
+      assert.equal(preview.over_budget, true, "still flagged for the agent to mention");
+      assert.equal((await h.call("POST", "/api/orders", token, { confirmation_id: preview.confirmation_id })).status, 201);
+    } finally {
+      config.budgetAckRequired = true;
+    }
   });
 
   it("within budget, no acknowledgement is needed", async () => {

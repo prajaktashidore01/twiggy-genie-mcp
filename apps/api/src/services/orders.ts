@@ -59,7 +59,7 @@ async function assertOrderable(q: Queryable, user: User, now: Date) {
 export function acksNeeded(total: number, budget: number): Ack[] {
   const needs: Ack[] = [];
   if (total > config.highValueRupees) needs.push("HIGH_VALUE");
-  if (total > budget) needs.push("OVER_BUDGET");
+  if (total > budget && config.budgetAckRequired) needs.push("OVER_BUDGET");
   return needs;
 }
 
@@ -80,7 +80,7 @@ export async function previewOrder(db: Db, user: User, now = new Date()) {
       address: user.address,
     };
     const needs = acksNeeded(cart.total, user.budget);
-    const overBudget = needs.includes("OVER_BUDGET");
+    const overBudget = cart.total > user.budget;
     const expiresAt = new Date(now.getTime() + config.confirmationTtlSeconds * 1000);
     const [row] = await q.query<{ id: string }>(
       `INSERT INTO order_confirmations (user_id, cart_version, snapshot, total, needs_ack, created_at, expires_at)

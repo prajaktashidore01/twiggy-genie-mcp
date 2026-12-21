@@ -77,6 +77,8 @@ describe("checkToolCall: the agent's place_order gate", () => {
     assert.equal(checkToolCall("place_order", args, silent).code, "NEEDS_BUDGET_WARNING");
     const told: ChatMessage[] = [...silent.slice(0, 3), { role: "assistant", content: "₹520, which is ₹220 over your ₹300 budget. Shall I place it?" }, { role: "user", content: "yes" }];
     assert.equal(checkToolCall("place_order", args, told).allowed, true);
+    const hindi: ChatMessage[] = [...silent.slice(0, 3), { role: "assistant", content: "₹520 aapke ₹300 बजट se ₹220 zyada hai. Place kar doon?" }, { role: "user", content: "haan" }];
+    assert.equal(checkToolCall("place_order", args, hindi).allowed, true, "a Hindi budget warning counts too");
   });
   it("only cancels when asked", () => {
     assert.equal(checkToolCall("cancel_order", { order_id: "o" }, [{ role: "user", content: "where is my food" }]).allowed, false);
@@ -306,5 +308,14 @@ describe("no inventing, and ordering for someone else", () => {
     assert.match(prompt, /non-veg for a brother/);
     assert.match(prompt, /start_group_order at a restaurant that serves what the other person wants/);
     assert.match(prompt, /name kinds of food only/);
+  });
+});
+
+describe("provider messages", () => {
+  it("hide account ids and keys", async () => {
+    const { redact } = await import("../src/model");
+    const out = redact("Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01jabcdefXYZ123` service tier on_demand; key gsk_abcdefghijklmnop12345");
+    assert.doesNotMatch(out, /org_01jabcdefXYZ123|gsk_abcdefghijklmnop12345/);
+    assert.match(out, /org_…/);
   });
 });

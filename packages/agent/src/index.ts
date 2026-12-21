@@ -8,6 +8,7 @@ export {
   createModel,
   modelConfigFromEnv,
   parseWait,
+  redact,
   providerModel,
   providerOptionsFor,
   type ModelConfig,

@@ -18,6 +18,10 @@ const VERBS: Record<string, string> = {
   place_order: "Placed the order",
   track_order: "Checked the order status",
   cancel_order: "Cancelled the order",
+  start_group_order: "Started a group order",
+  view_group_order: "Checked the group order",
+  add_to_group_order: "Updated the group order",
+  preview_group_order: "Prepared the group order preview",
 };
 
 export function Trace({ rows }: { rows: TraceRow[] }) {

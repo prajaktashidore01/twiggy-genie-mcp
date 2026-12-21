@@ -207,7 +207,17 @@ function candidatesFor(config: ModelConfig, make: typeof providerModel): Candida
 
 type Failure = { kind: "busy" | "daily" | "fatal"; message: string; waitSeconds?: number };
 
+/** Provider account ids (e.g. Groq's org_...) don't belong in chats, logs or eval reports. */
+export function redact(text: string): string {
+  return text.replace(/\borg_[A-Za-z0-9]{6,}\b/g, "org_…").replace(/\b(sk|gsk|AIza)[-_A-Za-z0-9]{10,}\b/g, "[key hidden]");
+}
+
 function classify(error: unknown, model: string, timedOut: boolean, timeoutMs: number): Failure {
+  const failure = classifyRaw(error, model, timedOut, timeoutMs);
+  return { ...failure, message: redact(failure.message) };
+}
+
+function classifyRaw(error: unknown, model: string, timedOut: boolean, timeoutMs: number): Failure {
   if (timedOut) return { kind: "busy", message: `${model} didn't answer within ${Math.round(timeoutMs / 1000)}s` };
   if (APICallError.isInstance(error)) {
     const status = error.statusCode ?? 0;

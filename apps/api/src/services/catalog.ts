@@ -133,16 +133,17 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
       scores.set(dish.id, dishScore);
       matching.push(dish);
     }
-    if (!matching.length) continue;
-
-    const prep = median(matching.map((d) => d.prep_minutes));
-    const summary = publicRestaurant(restaurant, user, prep, now);
-    if (filters.maxEtaMinutes != null && summary.eta_minutes > filters.maxEtaMinutes) {
-      // The restaurant may still have quick dishes that fit the time limit.
+    // Time limit: every dish must arrive in time on its own (its prep + travel), so a slow dish
+    // can't slip in because the restaurant's typical time fits.
+    if (filters.maxEtaMinutes != null) {
       const quick = matching.filter((d) => estimateEta(d.prep_minutes, restaurant, userPoint(user)).totalMinutes <= filters.maxEtaMinutes!);
-      if (!quick.length) continue;
       matching.splice(0, matching.length, ...quick);
     }
+    if (!matching.length) continue;
+
+    // The restaurant's ETA is worked out from the dishes that are actually shown.
+    const prep = median(matching.map((d) => d.prep_minutes));
+    const summary = publicRestaurant(restaurant, user, prep, now);
     const top = matching
       .sort((a, b) => scores.get(b.id)! - scores.get(a.id)! || (b.rating ?? 0) - (a.rating ?? 0) || a.price - b.price)
       .slice(0, 5)

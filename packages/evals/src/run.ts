@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { combineHooks, createModel, modelConfigFromEnv, runTurn, type ChatMessage, type ModelHooks } from "@twiggy/agent";
+import { combineHooks, createModel, modelConfigFromEnv, redact, runTurn, type ChatMessage, type ModelHooks } from "@twiggy/agent";
 import type { LanguageModel } from "ai";
 import { score, type DatasetDish, type Intent, type PlacedOrder, type Score, type TurnRecord } from "./checks";
 import { estimateCost, type ModelUsage } from "./prices";
@@ -80,7 +80,7 @@ export async function runIntent(intent: Intent, options: RunOptions): Promise<In
       history = result.history;
       turns.push({ user: userText, reply: result.reply, toolCalls: result.toolCalls, ms: Date.now() - t0 - (paused() - p0) });
     } catch (e) {
-      error = (e as Error).message;
+      error = redact((e as Error).message);
       turns.push({ user: userText, reply: "", toolCalls: [], ms: Date.now() - t0 - (paused() - p0) });
       break;
     }

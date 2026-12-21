@@ -31,6 +31,11 @@ export const config = {
   weatherEnabled: (process.env.WEATHER_ENABLED ?? "true") === "true",
   // Genie's web address, for group-order share links (WEB_URL on Render).
   webUrl: (process.env.WEB_URL ?? "https://twiggy-genie-pearl.vercel.app").replace(/\/$/, ""),
+  // Test tokens (POST /api/eval/token) per IP per minute: test harnesses make many users.
+  evalTokenRateLimitPerMinute: num("EVAL_TOKEN_RATE_LIMIT_PER_MINUTE", 300),
+  // Orders above the user's own budget need acknowledged ["OVER_BUDGET"]. With false, going
+  // over budget is only a warning (over_budget: true), and only ₹2,000+ needs a second yes.
+  budgetAckRequired: (process.env.BUDGET_ACK_REQUIRED ?? "true") === "true",
   // /mcp calls allowed per user per minute (a full order is about 6 to 10 calls).
   mcpRateLimitPerMinute: num("MCP_RATE_LIMIT_PER_MINUTE", 240),
 

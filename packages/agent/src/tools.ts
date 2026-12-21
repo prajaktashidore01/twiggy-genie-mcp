@@ -70,7 +70,7 @@ export async function connectTwiggy(mcpUrl: string, token: string): Promise<Twig
 /**
  * The MCP tools as AI SDK tools. Each call goes to the server as this user; the full result
  * is handed to `onResult` (for the cart panel, ticket and order card) and the model gets a
- * slimmed version. preview_order stays whole: the gate reads its confirmation id.
+ * slimmed version. Previews (preview_order, preview_group_order) stay whole: the gate reads their confirmation id.
  */
 export function twiggyTools(connection: TwiggyConnection, onResult: (toolCallId: string, name: string, result: ToolResult) => void): ToolSet {
   return Object.fromEntries(
@@ -84,7 +84,7 @@ export function twiggyTools(connection: TwiggyConnection, onResult: (toolCallId:
           const clean = Object.fromEntries(Object.entries((args ?? {}) as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined));
           const result = await connection.call(def.name, clean);
           onResult(toolCallId, def.name, result);
-          return def.name === "preview_order" ? result.data : compactForModel(def.name, result.data);
+          return def.name === "preview_order" || def.name === "preview_group_order" ? result.data : compactForModel(def.name, result.data);
         },
       }),
     ]),

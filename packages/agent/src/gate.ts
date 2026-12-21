@@ -132,7 +132,7 @@ export function checkToolCall(name: string, args: Record<string, unknown>, messa
   if (preview.needsAck.includes("OVER_BUDGET") && acknowledged.includes("OVER_BUDGET")) {
     const toldAboutBudget = messages
       .slice(preview.messageIndex + 1)
-      .some((m) => m.role === "assistant" && /budget/i.test(messageText(m)));
+      .some((m) => m.role === "assistant" && /budget|बजट|सीमा|limit/i.test(messageText(m)));
     if (!toldAboutBudget) {
       return {
         allowed: false,

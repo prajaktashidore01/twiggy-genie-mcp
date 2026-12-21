@@ -38,10 +38,13 @@ export function bearerToken(req: Request): string | null {
   return match ? match[1].trim() : null;
 }
 
-/** Reads the bearer token, loads the user into req.user, or fails with 401. */
-function authenticate(db: Db) {
+/**
+ * Reads the bearer token, loads the user into req.user, or fails with 401. `allowQueryToken`
+ * is only for the live-tracking stream: EventSource can't send headers.
+ */
+function authenticate(db: Db, options: { allowQueryToken?: boolean } = {}) {
   return (req: Request, res: Response, next: NextFunction) => {
-    const token = bearerToken(req) ?? (typeof req.query.token === "string" ? req.query.token : null);
+    const token = bearerToken(req) ?? (options.allowQueryToken && typeof req.query.token === "string" ? req.query.token : null);
     if (!token) return next(new AppError("UNAUTHORIZED", "Send Authorization: Bearer <token>.", 401));
     let userId: string;
     try {
@@ -84,6 +87,8 @@ export function apiRouter(db: Db): Router {
   const router = Router();
   const auth = authenticate(db);
   const strict = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false });
+  // Test harnesses create many fresh users quickly: a higher limit for the test-token endpoint only.
+  const evalTokens = rateLimit({ windowMs: 60_000, limit: config.evalTokenRateLimitPerMinute, standardHeaders: "draft-8", legacyHeaders: false });
 
   router.get("/health", (_req, res) => {
     res.json({ ok: true });
@@ -101,7 +106,7 @@ export function apiRouter(db: Db): Router {
   }));
 
   // Required contract for the automated tests: a fresh user with this profile.
-  router.post("/eval/token", strict, wrap(async (req, res) => {
+  router.post("/eval/token", evalTokens, wrap(async (req, res) => {
     if (!config.evalTokenEnabled) throw new AppError("DISABLED", "Eval tokens are disabled on this server.", 403);
     const { token, user } = await createEvalUser(db, evalProfileSchema.parse(req.body ?? {}));
     // Optional, for the web demo button: two past delivered orders, so "your usual" shows up.
@@ -197,7 +202,7 @@ export function apiRouter(db: Db): Router {
 
   // Live tracking (G3): server-sent events for this user's orders. EventSource can't set
   // headers, so this one route also accepts ?token=.
-  router.get("/orders/events", auth, (req, res) => {
+  router.get("/orders/events", authenticate(db, { allowQueryToken: true }), (req, res) => {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
     res.write(": connected\n\n");
     const onEvent = (event: OrderEvent) => {

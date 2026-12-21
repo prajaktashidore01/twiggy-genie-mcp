@@ -250,7 +250,7 @@ export async function previewGroupOrder(db: Db, host: User, code: string, now = 
       eta_minutes: eta.totalMinutes,
       deliver_to: host.address,
       needs_acknowledgement: needs,
-      over_budget: needs.includes("OVER_BUDGET"),
+      over_budget: total > host.budget,
       budget: host.budget,
       message_for_user: `Group order from ${restaurant.name} (${byPerson}). Total ₹${total}, arriving in about ${eta.totalMinutes} min. Shall I place it?`,
       instructions_for_agent:

@@ -81,7 +81,9 @@ Found on the first day with a real model (21 Dec):
 - **Passwords** are bcrypt hashes. **JWT_SECRET** must be set in production and can't be the dev default (the server refuses to start).
 - **Rate limits:** auth and test-token endpoints 30 per minute per IP; `/mcp` 240 calls per minute per user (a full order is 6 to 10 calls), so one busy client can't slow everyone else.
 - **CORS stays open on purpose.** Auth is a bearer header, not a cookie, so another website can't act as a user; and browser-based MCP clients such as MCP Inspector must be able to connect.
-- **`POST /api/eval/token` stays on** because the judges' tests need it. It only creates fresh, password-less users and can't reach existing accounts. `EVAL_TOKEN_ENABLED=false` turns it off after judging.
+- **`POST /api/eval/token` stays on** because the judges' tests need it. It only creates fresh, password-less users and can't reach existing accounts. `EVAL_TOKEN_ENABLED=false` turns it off after judging. It has its own rate limit (300 a minute per IP, `EVAL_TOKEN_RATE_LIMIT_PER_MINUTE`) so a test harness creating many users at once isn't refused; signup and login stay at 30.
+- **A token in the URL (`?token=`) only works for the live-tracking stream** (`/api/orders/events`), because the browser's EventSource can't send headers. Everywhere else it must be the Authorization header, so tokens don't end up in server logs.
+- **Provider error messages are cleaned** before they reach a chat, a log or an eval report: account ids (`org_…`) and anything shaped like an API key are hidden.
 - Small things: 100 kB JSON body limit, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` (the live-tracking stream carries its token in the URL), and API keys only in environment variables.
 
 ## 11. Opening hours: shown, not enforced by default
@@ -100,3 +102,9 @@ Two different problems were mixed together in that number:
 
 1. **Free-tier rate limits, not the agent.** About 20 intents stopped with 0 tool calls. Groq's free tier allows about 7,000 input tokens a minute and each call sends about 3,000, so after a few intents every call got a 429, the fallback model refused too (its limit is 1,000 output tokens a minute) and the backup's daily quota was gone. Changes: the eval runner now paces itself under a tokens-per-minute budget (`--tpm`), waits out 429s using the wait time the provider gives (header or "try again in 19.7s" in the message), uses one model for comparable results, caps output at 800 tokens, and reports provider errors as "error", separately from agent failures.
 2. **A real agent failure.** On "a dessert under 150", "jain food, gluten free" and "order 10 paneer biryanis", Genie searched, listed a few options and wrote "Let me know which one you'd like." It never added anything, so no order and no ₹2,000 check. The prompt said "pick the best option and add it", but the model preferred asking. Change: the prompt now says to pick, add and preview without asking the user to choose, because the preview is already the point where they can say yes or ask for something else. The scripted user was also fixed: it only answered replies ending in "?", so "Let me know which one" ended the conversation early.
+
+## 13. Over budget: a hard stop on the server, with a switch
+
+The brief asks for a second yes above ₹2,000. The user's own budget is a separate promise: the profile says "I want to spend about ₹500". I made going over it a hard stop on the server too (`acknowledged: ["OVER_BUDGET"]`), because a hidden budget trap might run through any MCP client, not only Genie, and a warning that a client ignores protects nobody.
+
+The risk is a scripted test that expects only ₹2,000+ to need a second yes. Two things cover that: the error names exactly what to send (`ACK_REQUIRED` with `needs: ["OVER_BUDGET"]`), and `BUDGET_ACK_REQUIRED=false` turns the budget check into a warning (`over_budget: true` on the preview) without a code change. Genie's gate still makes it mention the budget either way.
