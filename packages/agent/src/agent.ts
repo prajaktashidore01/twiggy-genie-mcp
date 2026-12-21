@@ -149,6 +149,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     stopWhen: isStepCount(maxSteps),
     // Retries, fallbacks and the backup provider live in createModel().
     maxRetries: 0,
+    // Errors reach the caller through the stream (and its clear message); no stack dump in the console.
+    onError: () => {},
   });
 
   try {

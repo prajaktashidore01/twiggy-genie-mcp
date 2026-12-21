@@ -340,18 +340,24 @@ async function main() {
   }
   // Evals use one model and wait out rate limits patiently, so results are comparable and
   // a busy free tier doesn't show up as agent failures. EVAL_USE_FALLBACKS=1 keeps the chain.
-  const base = modelConfigFromEnv();
+  const env = modelConfigFromEnv();
+  // --backup (or EVAL_USE_BACKUP=1): run on the LLM_BACKUP_* provider instead, e.g. Gemini when
+  // Groq's free daily quota is used up. Each provider has its own quota.
+  const useBackup = process.argv.includes("--backup") || process.env.EVAL_USE_BACKUP === "1";
+  if (useBackup && !env.backup) throw new Error("--backup needs LLM_BACKUP_API_KEY and LLM_BACKUP_MODEL in apps/web/.env.local");
+  const base = useBackup ? env.backup! : env;
   const useFallbacks = process.env.EVAL_USE_FALLBACKS === "1";
   const config = {
     ...base,
     fallbackModels: useFallbacks ? base.fallbackModels : [],
-    backup: useFallbacks ? base.backup : undefined,
+    backup: useFallbacks && !useBackup ? env.backup : undefined,
     retries: 6,
     timeoutMs: 60_000,
     budgetMs: 300_000,
   };
   const usage = new Map<string, ModelUsage>();
-  const tpm = Number(arg("tpm") ?? 6000);
+  // Groq's free tier allows about 8,000 tokens a minute; Gemini's is far higher.
+  const tpm = Number(arg("tpm") ?? process.env.EVAL_TPM ?? (base.provider === "google" ? 100_000 : 6000));
   const log = (line: string) => console.log(line);
   const model = createModel(config, combineHooks(pacing(tpm, log, Number(arg("rpm") ?? 8)), metering(usage)));
   const models = [config.model, ...(config.fallbackModels ?? []), config.backup ? `backup ${config.backup.model}` : ""].filter(Boolean).join(", ");
@@ -380,6 +386,11 @@ async function main() {
       log,
     });
     const outDir = resolve(ROOT, arg("out") ?? "evals/results");
+    if (!results.length) {
+      // Stopped before the first intent (e.g. a daily limit): keep the last report and README.
+      console.log("\nNothing ran, so the report and the README were left as they were.");
+      return;
+    }
     mkdirSync(outDir, { recursive: true });
     // --merge / EVAL_MERGE=1: combine with the previous run (e.g. free-tier runs split over days).
     let all = results;

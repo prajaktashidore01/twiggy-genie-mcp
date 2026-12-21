@@ -230,6 +230,7 @@ npm run evals                    # all 40 intents in data/twiggy_genie_v1/intent
 npm run evals -- --ids 1,5,6     # some of them
 npm run evals -- --api https://twiggy-genie-e0ua.onrender.com   # against the live API
 npm run evals -- --hinglish      # also the 5 Hinglish intents (ids 101-105)
+npm run evals -- --backup        # on the LLM_BACKUP_* provider (e.g. Gemini) when the main one is out of quota
 ```
 
 Each run starts its own API with a fresh in-memory database and the real dataset, then sends every intent through Genie (the same agent as the web app, same `LLM_*` settings) with a scripted user: it says yes to a preview, confirms again above ₹2,000, and answers any other question with "you choose". Every `expect` rule is checked against the dataset's own diet and allergen fields, not the API's guardrail code. Results go to `evals/results/latest.md` (per intent, with failure transcripts) and the summary below.
