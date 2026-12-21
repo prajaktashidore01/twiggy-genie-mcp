@@ -276,3 +276,35 @@ describe("group order previews go through the same gate", () => {
     assert.equal(checkToolCall("place_order", { confirmation_id: "grp-1" }, [...msgs, { role: "user", content: "haan kar do" }]).allowed, true);
   });
 });
+
+describe("schemas for Groq-style providers", () => {
+  it("optional properties also accept null; required ones don't", async () => {
+    const { allowNullForOptional } = await import("../src/model");
+    const out = allowNullForOptional({
+      type: "object",
+      properties: { dish_id: { type: "string" }, max_price: { type: "number" }, mode: { type: "string", enum: ["add", "set"] } },
+      required: ["dish_id"],
+    }) as { properties: Record<string, { type: unknown; enum?: unknown[] }> };
+    assert.equal(out.properties.dish_id.type, "string");
+    assert.deepEqual(out.properties.max_price.type, ["number", "null"]);
+    assert.deepEqual(out.properties.mode.enum, ["add", "set", null]);
+  });
+  it("reads plain reset times", async () => {
+    const { humanWait } = await import("../src/model");
+    assert.equal(humanWait(51960.47), "14h 27m");
+    assert.equal(humanWait(3600), "1h");
+    assert.equal(humanWait(95), "2m");
+  });
+});
+
+describe("no inventing, and ordering for someone else", () => {
+  it("the prompt forbids made-up dishes, prices and features, and gives the real ways", async () => {
+    const { systemPrompt } = await import("../src/prompt");
+    const prompt = systemPrompt({ name: "A", email: "a@x", address: "x", diet: "veg", allergens: [], city: "Bengaluru", budget: 500 } as never);
+    assert.match(prompt, /Never invent anything/);
+    assert.match(prompt, /no settings, overrides or features other than these tools and the Profile page/);
+    assert.match(prompt, /non-veg for a brother/);
+    assert.match(prompt, /start_group_order at a restaurant that serves what the other person wants/);
+    assert.match(prompt, /name kinds of food only/);
+  });
+});

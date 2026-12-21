@@ -80,7 +80,9 @@ export function twiggyTools(connection: TwiggyConnection, onResult: (toolCallId:
         description: def.description ?? def.name,
         inputSchema: jsonSchema(cleanSchema(def.inputSchema) as JSONSchema7),
         execute: async (args: unknown, { toolCallId }: { toolCallId: string }) => {
-          const result = await connection.call(def.name, (args ?? {}) as Record<string, unknown>);
+          // Models sometimes send null for an optional filter: leave it out instead.
+          const clean = Object.fromEntries(Object.entries((args ?? {}) as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined));
+          const result = await connection.call(def.name, clean);
           onResult(toolCallId, def.name, result);
           return def.name === "preview_order" ? result.data : compactForModel(def.name, result.data);
         },

@@ -245,6 +245,19 @@ describe("runTurn", () => {
     assert.equal((await orders(token)).length, 0);
   });
 
+  it("a null optional filter from the model is dropped, not sent to the server", async () => {
+    const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const result = await runTurn({
+      history: [], userText: "anything veg", token, mcpUrl: `${h.url}/mcp`,
+      model: scripted([
+        () => ({ calls: [call("search_restaurants", { max_price: null, max_eta_minutes: null, veg_only: true })] }),
+        (m) => ({ text: `Found ${lastTool(m).results.length} places.` }),
+      ]),
+    });
+    assert.equal(result.toolCalls[0].ok, true);
+    assert.match(result.reply, /Found [1-9]/);
+  });
+
   it("the server still refuses an allergen even if the model asks for it", async () => {
     const token = await h.evalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
     const turn = await runTurn({
@@ -371,7 +384,7 @@ describe("createModel: busy providers", () => {
     const p = await fakeProvider(() => 429, "Rate limit reached on tokens per day (TPD): Limit 200000. Please try again in 1h2m3s.");
     try {
       const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "big", retries: 5, retryDelayMs: 0 });
-      await assert.rejects(ask(model), (e: Error) => e instanceof DailyLimitError && /resets in about 1h2m3s/.test(e.message));
+      await assert.rejects(ask(model), (e: Error) => e instanceof DailyLimitError && /resets in about 1h 3m/.test(e.message));
       assert.deepEqual(p.seen, ["big"]);
     } finally {
       p.close();
@@ -397,8 +410,29 @@ describe("createModel: busy providers", () => {
     const p = await fakeProvider(() => 429, perDay);
     try {
       const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "gemini-3.8-flash", retries: 3, retryDelayMs: 0 });
-      await assert.rejects(ask(model), (e: Error) => e instanceof DailyLimitError && /resets in about 3h4m/.test(e.message));
+      await assert.rejects(ask(model), (e: Error) => e instanceof DailyLimitError && /resets in about 3h 4m/.test(e.message));
       assert.equal(p.seen.length, 1);
+    } finally {
+      p.close();
+    }
+  });
+
+  it("retries when the model writes a malformed tool call (Groq checks them)", async () => {
+    const p = await fakeProvider((_model, n) => (n === 1 ? 400 : 200), "tool call validation failed: parameters for tool search_restaurants did not match schema: `/max_price`: expected number, but got null");
+    try {
+      const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "main", retries: 1, retryDelayMs: 0 });
+      assert.equal(await ask(model), "hi from main");
+      assert.equal(p.seen.length, 2);
+    } finally {
+      p.close();
+    }
+  });
+
+  it("says when a daily quota resets in plain hours and minutes", async () => {
+    const p = await fakeProvider(() => 429, "Quota exceeded for quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier. Please retry in 51960.474708032s.");
+    try {
+      const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "gemini-3.8-flash", retries: 0, retryDelayMs: 0 });
+      await assert.rejects(ask(model), (e: Error) => /resets in about 14h 27m$/.test(e.message));
     } finally {
       p.close();
     }

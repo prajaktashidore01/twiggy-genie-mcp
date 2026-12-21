@@ -65,6 +65,14 @@ export function parseWait(text: string): number {
   return Number(h ?? 0) * 3600 + Number(m ?? 0) * 60 + Number(sec ?? 0);
 }
 
+/** 52000.47 -> "14h 27m"; 95 -> "2m". */
+export function humanWait(seconds: number): string {
+  const total = Math.ceil(seconds / 60);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return h ? `${h}h${m ? ` ${m}m` : ""}` : `${Math.max(1, m)}m`;
+}
+
 const GEMINI_HOST = "generativelanguage.googleapis.com";
 
 function providerKind(baseUrl: string, explicit?: string): ProviderKind {
@@ -153,6 +161,31 @@ export function providerOptionsFor(config: ModelConfig): SharedV4ProviderOptions
   }
 }
 
+/**
+ * Groq (and other OpenAI-style APIs) check tool calls against the schema on their side, and
+ * models often send null for an optional filter ("max_price": null), which fails that check.
+ * So for those providers, optional properties also accept null; the tool code drops nulls.
+ */
+export function allowNullForOptional(schema: unknown): unknown {
+  if (!schema || typeof schema !== "object") return schema;
+  const s = schema as { type?: unknown; properties?: Record<string, Record<string, unknown>>; required?: string[] };
+  if (s.type !== "object" || !s.properties) return schema;
+  const required = new Set(s.required ?? []);
+  const properties = Object.fromEntries(
+    Object.entries(s.properties).map(([key, prop]) => {
+      if (required.has(key) || typeof prop.type !== "string") return [key, prop];
+      const enumValues = Array.isArray(prop.enum) ? { enum: [...prop.enum, null] } : {};
+      return [key, { ...prop, ...enumValues, type: [prop.type, "null"] }];
+    }),
+  );
+  return { ...s, properties };
+}
+
+function toolsFor(config: ModelConfig, tools: LanguageModelV4CallOptions["tools"]) {
+  if (config.provider === "google" || !tools) return tools;
+  return tools.map((t) => (t.type === "function" ? { ...t, inputSchema: allowNullForOptional(t.inputSchema) as typeof t.inputSchema } : t));
+}
+
 // Overloaded or rate-limited: worth waiting and retrying, or trying another model.
 const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
 // Groq: "tokens per day (TPD)". Gemini: quota ids like "GenerateRequestsPerDayPerProjectPerModel".
@@ -180,10 +213,14 @@ function classify(error: unknown, model: string, timedOut: boolean, timeoutMs: n
     const status = error.statusCode ?? 0;
     const detail = `${error.responseBody ?? ""} ${error.message}`;
     if (status === 429 && DAILY.test(detail)) {
-      const resetIn = /(?:try again|retry) in ([\dhms.]+)/i.exec(detail)?.[1]?.replace(/\.$/, "");
-      return { kind: "daily", message: `${model} reached its daily limit${resetIn ? `, resets in about ${resetIn}` : ""}` };
+      const wait = parseWait(detail);
+      return { kind: "daily", message: `${model} reached its daily limit${Number.isFinite(wait) && wait > 0 ? `, resets in about ${humanWait(wait)}` : ""}` };
     }
     const message = `LLM request failed (${status || "network"}) for ${model}: ${(error.responseBody ?? error.message).slice(0, 300)}`;
+    // The model wrote a malformed tool call (Groq checks them): a fresh attempt usually works.
+    if (status === 400 && /tool call validation failed|tool_use_failed|failed_generation/i.test(detail)) {
+      return { kind: "busy", message: `${model} wrote a malformed tool call`, waitSeconds: 0 };
+    }
     if (RETRYABLE.has(status) || (!status && error.isRetryable)) {
       const header = Number(error.responseHeaders?.["retry-after"]);
       return { kind: "busy", message, waitSeconds: header || parseWait(detail) };
@@ -232,6 +269,7 @@ export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: t
               maxOutputTokens: options.maxOutputTokens ?? candidate.config.maxTokens,
               temperature: options.temperature ?? candidate.config.temperature,
               providerOptions: { ...providerOptionsFor(candidate.config), ...options.providerOptions },
+              tools: toolsFor(candidate.config, options.tools),
             });
             clearTimeout(timer);
             return { result, model: candidate.id };
@@ -248,7 +286,7 @@ export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: t
             }
             const maxWait = groupConfig.budgetMs && groupConfig.budgetMs > 60000 ? 60 : 20;
             const asked = failure.waitSeconds;
-            const wait = asked && Number.isFinite(asked) && asked > 0 && asked <= maxWait ? asked * 1000 : baseDelay * 2 ** attempt;
+            const wait = asked === 0 ? 0 : asked && Number.isFinite(asked) && asked > 0 && asked <= maxWait ? asked * 1000 : baseDelay * 2 ** attempt;
             console.warn(`[llm] ${failure.message.slice(0, 160)}, ${attempt < retries ? `retrying in ${Math.round(wait / 1000)}s` : "trying the next model"}`);
             if (attempt < retries) await sleep(candidate.config.retryDelayMs === 0 ? 0 : wait);
           }
