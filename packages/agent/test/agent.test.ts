@@ -553,6 +553,29 @@ describe("createModel: busy providers", () => {
     }
   });
 
+  it("tries the second backup when the main provider and the first backup are both out", async () => {
+    const main = await fakeProvider(() => 503);
+    const first = await fakeProvider(() => 503);
+    const second = await fakeProvider(() => 200);
+    try {
+      const quick = { retries: 0, retryDelayMs: 0 };
+      const model = createModel({
+        provider: "openai-compatible",
+        baseUrl: main.base,
+        apiKey: "g",
+        model: "groq-main",
+        ...quick,
+        backup: { provider: "openai-compatible", baseUrl: first.base, apiKey: "q", model: "gemini", ...quick, backup: { provider: "openai-compatible", baseUrl: second.base, apiKey: "c", model: "cerebras", ...quick } },
+      });
+      assert.equal(await ask(model), "hi from cerebras");
+      assert.deepEqual([main.seen, first.seen, second.seen], [["groq-main"], ["gemini"], ["cerebras"]]);
+    } finally {
+      main.close();
+      first.close();
+      second.close();
+    }
+  });
+
   it("switches to the backup provider when every main model is busy", async () => {
     const main = await fakeProvider(() => 503);
     const backup = await fakeProvider(() => 200);
@@ -611,5 +634,24 @@ describe("modelConfigFromEnv", () => {
     assert.equal(config.backup?.model, "openai/gpt-oss-120b");
     assert.deepEqual(config.backup?.fallbackModels, ["openai/gpt-oss-20b"]);
     assert.equal(modelConfigFromEnv({ LLM_API_KEY: "k" }).backup, undefined);
+  });
+
+  it("reads a second backup after the first", () => {
+    const config = modelConfigFromEnv({
+      LLM_API_KEY: "k",
+      LLM_BACKUP_API_KEY: "g",
+      LLM_BACKUP_BASE_URL: "https://generativelanguage.googleapis.com/v1beta/openai",
+      LLM_BACKUP_MODEL: "gemini-3.8-flash",
+      LLM_BACKUP2_API_KEY: "c",
+      LLM_BACKUP2_BASE_URL: "https://api.cerebras.ai/v1",
+      LLM_BACKUP2_MODEL: "gpt-oss-120b",
+      LLM_BACKUP2_NO_STREAMING: "1",
+    });
+    assert.equal(config.backup?.model, "gemini-3.8-flash");
+    assert.equal(config.backup?.backup?.model, "gpt-oss-120b");
+    assert.equal(config.backup?.backup?.provider, "openai-compatible");
+    assert.equal(config.backup?.backup?.noStreaming, true);
+    // only the second one set: it becomes the backup
+    assert.equal(modelConfigFromEnv({ LLM_API_KEY: "k", LLM_BACKUP2_API_KEY: "c", LLM_BACKUP2_MODEL: "gpt-oss-120b" }).backup?.model, "gpt-oss-120b");
   });
 });
