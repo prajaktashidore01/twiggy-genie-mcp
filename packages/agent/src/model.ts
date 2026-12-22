@@ -113,28 +113,40 @@ export function modelConfigFromEnv(env: Record<string, string | undefined> = pro
     retries: env.LLM_RETRIES ? Number(env.LLM_RETRIES) : 1,
     budgetMs: env.LLM_BUDGET_MS ? Number(env.LLM_BUDGET_MS) : 25000,
     maxTokens: env.LLM_MAX_TOKENS ? Number(env.LLM_MAX_TOKENS) : 800,
-    backup: backupFromEnv(env),
+    backup: backupChainFromEnv(env),
   };
 }
 
-/** Optional second provider: LLM_BACKUP_BASE_URL, LLM_BACKUP_API_KEY, LLM_BACKUP_MODEL. */
-function backupFromEnv(env: Record<string, string | undefined>): ModelConfig | undefined {
-  const apiKey = env.LLM_BACKUP_API_KEY;
-  const model = env.LLM_BACKUP_MODEL;
+/**
+ * Optional backup providers, tried in order when the one before is busy, slow or out of quota:
+ * LLM_BACKUP_* (e.g. Gemini), then LLM_BACKUP2_* (e.g. Cerebras). Each needs _API_KEY and _MODEL;
+ * _BASE_URL, _FALLBACK_MODELS, _REASONING_EFFORT and _NO_STREAMING=1 are optional.
+ */
+function backupChainFromEnv(env: Record<string, string | undefined>): ModelConfig | undefined {
+  const first = backupFromEnv(env, "LLM_BACKUP_", 20000);
+  const second = backupFromEnv(env, "LLM_BACKUP2_", 15000);
+  if (first && second) return { ...first, backup: second };
+  return first ?? second;
+}
+
+function backupFromEnv(env: Record<string, string | undefined>, prefix: string, budgetMs: number): ModelConfig | undefined {
+  const apiKey = env[`${prefix}API_KEY`];
+  const model = env[`${prefix}MODEL`];
   if (!apiKey || !model) return undefined;
-  const baseUrl = (env.LLM_BACKUP_BASE_URL ?? "https://api.groq.com/openai/v1").replace(/\/$/, "");
+  const baseUrl = (env[`${prefix}BASE_URL`] ?? "https://api.groq.com/openai/v1").replace(/\/$/, "");
   return {
-    provider: providerKind(baseUrl, env.LLM_BACKUP_PROVIDER),
+    provider: providerKind(baseUrl, env[`${prefix}PROVIDER`]),
     baseUrl,
     apiKey,
     model,
-    fallbackModels: list(env.LLM_BACKUP_FALLBACK_MODELS),
+    fallbackModels: list(env[`${prefix}FALLBACK_MODELS`]),
     temperature: env.LLM_TEMPERATURE ? Number(env.LLM_TEMPERATURE) : 0.2,
-    reasoningEffort: (env.LLM_BACKUP_REASONING_EFFORT || undefined) as ModelConfig["reasoningEffort"],
+    reasoningEffort: (env[`${prefix}REASONING_EFFORT`] || undefined) as ModelConfig["reasoningEffort"],
     timeoutMs: 15000,
     retries: 1,
-    budgetMs: 20000,
+    budgetMs,
     maxTokens: env.LLM_MAX_TOKENS ? Number(env.LLM_MAX_TOKENS) : 800,
+    noStreaming: env[`${prefix}NO_STREAMING`] === "1",
   };
 }
 
@@ -273,7 +285,9 @@ function classifyRaw(error: unknown, model: string, timedOut: boolean, timeoutMs
  * fallbacks and a backup provider. The agent only ever sees a single model.
  */
 export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: typeof providerModel = providerModel): LanguageModelV4 {
-  const groups = [candidatesFor(config, make), ...(config.backup ? [candidatesFor(config.backup, make)] : [])];
+  // The main provider, then each backup in turn (config.backup, then its backup).
+  const groups: Candidate[][] = [];
+  for (let c: ModelConfig | undefined = config; c; c = c.backup) groups.push(candidatesFor(c, make));
 
   async function start<T>(options: LanguageModelV4CallOptions, call: (model: LanguageModelV4, o: LanguageModelV4CallOptions) => PromiseLike<T>) {
     let lastError = "";
