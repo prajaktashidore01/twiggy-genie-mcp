@@ -3,9 +3,11 @@
 //   EVAL_PRICES='{"gemini-3.8-flash":[0.3,2.5]}'
 // Sources (checked 21 Dec 2026):
 //   openai/gpt-oss-120b on Groq: $0.33 in / $0.71 out from 1 Dec 2026 (Groq pricing page via PricingSaaS)
+//   gpt-oss-120b on Cerebras: $0.35 in / $0.75 out (Cerebras pricing, Oct 2026)
 //   qwen/qwen3.8-27b on Groq (preview): $0.80 in / $4.00 out (Groq docs, Oct 2026)
 export const LIST_PRICES: Record<string, [number, number]> = {
   "openai/gpt-oss-120b": [0.33, 0.71],
+  "gpt-oss-120b": [0.35, 0.75],
   "qwen/qwen3.8-27b": [0.8, 4.0],
 };
 

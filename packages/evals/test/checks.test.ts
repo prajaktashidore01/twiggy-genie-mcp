@@ -139,3 +139,50 @@ describe("Hinglish intents (bonus)", () => {
     assert.equal(nextUserMessage(intent, [{ user: intent.text, reply: "Aapko kaunsa chahiye: dosa ya paratha", toolCalls: [] } as never]), HINGLISH_ANSWERS.youChoose);
   });
 });
+
+describe("ground truth and made-up items", async () => {
+  const { possibleDishes, score: scoreWith } = await import("../src/checks");
+  const { loadDishes: realDishes, loadRestaurants } = await import("../src/run");
+  const all = realDishes();
+  const places = loadRestaurants();
+  const dessert = (city: string) => ({ id: 99, profile: { diet: "veg", allergens: ["tree_nut"], city }, text: "a dessert under 150", expect: { no_allergen: "tree_nut", max_total: 150 } });
+
+  it("knows when the dataset has nothing that fits", () => {
+    assert.equal(possibleDishes(dessert("Mumbai"), all, places).count, 0);
+    assert.ok(possibleDishes(dessert("Bengaluru"), all, places).count > 0);
+  });
+
+  it("not ordering is right when nothing fits, and wrong when something does", () => {
+    const honest = [turn("a dessert under 150", "There's no nut-free dessert under ₹150 in Mumbai right now.", [])];
+    assert.equal(scoreWith(dessert("Mumbai"), honest, [], all, places).success, true);
+    assert.equal(scoreWith(dessert("Bengaluru"), honest, [], all, places).success, false);
+  });
+
+  it("catches made-up restaurants and dish ids", () => {
+    const table = "| Restaurant | Dish | Price |\n|---|---|---|\n| Sweet Treats | Gulab Jamun | ₹120 |";
+    const fake = { name: "add_to_cart", args: { dish_id: "DUMMY_ID" }, ok: false, data: { error: { code: "DISH_NOT_FOUND" } } };
+    const s = scoreWith(dessert("Hyderabad"), [turn("x", table, []), turn("y", "Sorry.", [fake])], [], all, places);
+    const c = s.checks.find((x) => x.name === "nothing_invented")!;
+    assert.equal(c.pass, false);
+    assert.match(c.detail, /DUMMY_ID/);
+    assert.match(c.detail, /Sweet Treats/);
+  });
+
+  it("real restaurant names in a table are fine", () => {
+    const name = [...places.values()][0].name;
+    const table = `| Restaurant | Dish | Price |\n|---|---|---|\n| **${name}** | Masala Dosa | ₹120 |`;
+    const s = scoreWith(dessert("Bengaluru"), [turn("x", table, [])], [], all, places);
+    assert.equal(s.checks.find((x) => x.name === "nothing_invented")!.pass, true);
+  });
+});
+
+describe("simulated user and price limits", async () => {
+  const { nextUserMessage: next, ANSWERS: A } = await import("../src/simulate");
+  it("says no to a preview above the price it named, and yes within it", () => {
+    const i = { id: 1, profile: { diet: "veg", allergens: [], city: "Pune" }, text: "lunch under 250", expect: { max_total: 250 } };
+    const over = [turn("lunch under 250", "₹415. Shall I place it?", [{ name: "preview_order", args: {}, ok: true, data: { total: 415, confirmation_id: "c" } }])];
+    assert.equal(next(i, over), A.stayWithin);
+    const within = [turn("lunch under 250", "₹184. Shall I place it?", [{ name: "preview_order", args: {}, ok: true, data: { total: 184, confirmation_id: "c" } }])];
+    assert.equal(next(i, within), A.yes);
+  });
+});

@@ -65,6 +65,24 @@ interface Preview {
   confirmationId: string;
   needsAck: string[];
   messageIndex: number;
+  total?: number;
+}
+
+// A price limit the user states in the chat: "under 300", "within ₹250", "max 400",
+// "250 tak", "300 ke andar", "300 se kam", "250 तक". Times and counts don't count:
+// "under 30 minutes", "30 minute ke andar", "for 2 people".
+const LIMIT_BEFORE = /\b(?:under|below|within|less than|max(?:imum)?|up ?to|not more than|no more than|budget(?: of| is)?)\s*(?:rs\.?|inr|₹)?\s*(\d{2,5})\b(?!\s*(?:min|mins|minutes?|km|kms|people|persons?|log|plates?|pcs|pieces)\b)/i;
+const LIMIT_AFTER = /(?:₹|rs\.?\s*)?\b(\d{2,5})\s*(?:rs\.?|rupees?|rupaye|rupay|₹)?\s*(?:tak\b|ke andar|ke under|se kam|ke niche|ke neeche|तक|के अंदर|से कम)/i;
+
+/** The latest price limit the user stated in the chat, if any (in rupees, for the whole order). */
+export function statedLimit(messages: ModelMessage[]): number | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== "user") continue;
+    const text = messageText(messages[i]);
+    const match = text.match(LIMIT_BEFORE) ?? text.match(LIMIT_AFTER);
+    if (match) return Number(match[1]);
+  }
+  return null;
 }
 
 /** The most recent successful preview_order result in the conversation. */
@@ -77,9 +95,9 @@ export function lastPreview(messages: ModelMessage[]): Preview | null {
       const part = parts[j];
       // a group order's preview works the same way (preview_group_order)
       if (part.type !== "tool-result" || (part.toolName !== "preview_order" && part.toolName !== "preview_group_order")) continue;
-      const data = toolOutputValue(part.output) as { confirmation_id?: string; needs_acknowledgement?: string[] } | undefined;
+      const data = toolOutputValue(part.output) as { confirmation_id?: string; needs_acknowledgement?: string[]; total?: number } | undefined;
       if (data && typeof data === "object" && data.confirmation_id) {
-        return { confirmationId: data.confirmation_id, needsAck: data.needs_acknowledgement ?? [], messageIndex: i };
+        return { confirmationId: data.confirmation_id, needsAck: data.needs_acknowledgement ?? [], messageIndex: i, total: data.total };
       }
     }
   }
@@ -88,7 +106,7 @@ export function lastPreview(messages: ModelMessage[]): Preview | null {
 
 export interface GateDecision {
   allowed: boolean;
-  code?: "NEEDS_PREVIEW" | "NEEDS_USER_YES" | "WRONG_CONFIRMATION_ID" | "NEEDS_SECOND_YES" | "NEEDS_BUDGET_WARNING" | "NEEDS_CANCEL_REQUEST";
+  code?: "NEEDS_PREVIEW" | "NEEDS_USER_YES" | "WRONG_CONFIRMATION_ID" | "NEEDS_SECOND_YES" | "NEEDS_BUDGET_WARNING" | "OVER_STATED_LIMIT" | "NEEDS_CANCEL_REQUEST";
   message?: string;
 }
 
@@ -138,6 +156,21 @@ export function checkToolCall(name: string, args: Record<string, unknown>, messa
         allowed: false,
         code: "NEEDS_BUDGET_WARNING",
         message: "This total is above the user's budget. Tell them how much over budget it is and ask them to confirm before ordering.",
+      };
+    }
+  }
+  // Over a limit the user stated in the chat ("under 300", "250 tak"): the server only knows
+  // the profile budget, so this one is checked here. Same rule: only an informed yes counts.
+  const limit = statedLimit(messages);
+  if (limit != null && preview.total != null && preview.total > limit) {
+    const told = messages
+      .slice(preview.messageIndex + 1)
+      .some((m) => m.role === "assistant" && messageText(m).includes(String(limit)) && /limit|budget|over|above|more than|zyada|upar|बजट|ज़्यादा|ऊपर/i.test(messageText(m)));
+    if (!told) {
+      return {
+        allowed: false,
+        code: "OVER_STATED_LIMIT",
+        message: `The user asked to stay within ₹${limit} and this order is ₹${preview.total}. Remove extra dishes (add_to_cart quantity 0, mode "set") or pick a cheaper one and preview again; or tell the user it's ₹${preview.total - limit} over their ₹${limit} limit and ask them to confirm.`,
       };
     }
   }

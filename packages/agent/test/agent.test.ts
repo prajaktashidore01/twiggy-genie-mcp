@@ -27,6 +27,57 @@ async function orders(token: string) {
 }
 
 describe("runTurn", () => {
+  it("makes the preview itself when Genie asks 'Shall I place it?' without one, and the yes then works", async () => {
+    const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const events: AgentEvent[] = [];
+    const mcpUrl = `${h.url}/mcp`;
+    const turn1 = await runTurn({
+      history: [],
+      userText: "halka sa veg lunch bhej do, 300 tak",
+      token,
+      mcpUrl,
+      onEvent: (e) => events.push(e),
+      model: scripted([
+        () => ({ calls: [call("search_restaurants", { max_price: 300 })] }),
+        (m) => ({ calls: [call("add_to_cart", { dish_id: lastTool(m).results[0].dishes[0].dish_id, quantity: 1 })] }),
+        // skips preview_order, as gpt-oss sometimes does
+        () => ({ text: "Here's the preview. Shall I place the order?" }),
+      ]),
+    });
+    assert.deepEqual(turn1.toolCalls.map((t) => t.name), ["search_restaurants", "add_to_cart", "preview_order"]);
+    assert.ok(events.some((e) => e.type === "preview"));
+    assert.equal(turn1.history.at(-1)?.role, "assistant", "Genie's words still come last");
+    assert.equal((await orders(token)).length, 0, "nothing ordered without a yes");
+
+    const turn2 = await runTurn({
+      history: turn1.history,
+      userText: "haan",
+      token,
+      mcpUrl,
+      model: scripted([
+        (m) => {
+          const preview = toolOutputs(m).map((t) => t.value).find((d) => d?.confirmation_id);
+          return { calls: [call("place_order", { confirmation_id: preview.confirmation_id })] };
+        },
+        () => ({ text: "Ordered!" }),
+      ]),
+    });
+    assert.equal(turn2.toolCalls[0].ok, true, JSON.stringify(turn2.toolCalls[0]));
+    assert.equal((await orders(token)).length, 1);
+  });
+
+  it("no extra preview when Genie previewed, or when the turn didn't touch the cart", async () => {
+    const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const turn = await runTurn({
+      history: [],
+      userText: "what's open?",
+      token,
+      mcpUrl: `${h.url}/mcp`,
+      model: scripted([() => ({ calls: [call("search_restaurants", {})] }), () => ({ text: "Lots of places." })]),
+    });
+    assert.deepEqual(turn.toolCalls.map((t) => t.name), ["search_restaurants"]);
+  });
+
   it("search, add, preview, then waits. Places the order on the next turn after 'yes'", async () => {
     const token = await h.evalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
     const events: AgentEvent[] = [];
@@ -303,16 +354,25 @@ describe("createModel: busy providers", () => {
   // A fake OpenAI-compatible provider: answers each model with the status `reply` picks.
   async function fakeProvider(reply: (model: string, n: number) => number, message = "This model is currently experiencing high demand.") {
     const seen: string[] = [];
+    const streamed: boolean[] = [];
+    const bodies: { messages: Record<string, unknown>[] }[] = [];
     const server = createServer((req, res) => {
       let body = "";
       req.on("data", (c) => (body += c));
       req.on("end", () => {
-        const { model } = JSON.parse(body);
+        const { model, stream } = JSON.parse(body);
+        bodies.push(JSON.parse(body));
         seen.push(model);
+        streamed.push(Boolean(stream));
         const status = reply(model, seen.length);
         if (status !== 200) {
           res.writeHead(status, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: { code: status, message } }));
+          return;
+        }
+        if (!stream) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ id: "x", created: 1, model, choices: [{ index: 0, message: { role: "assistant", content: `whole answer from ${model}` }, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 3 } }));
           return;
         }
         res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -323,7 +383,7 @@ describe("createModel: busy providers", () => {
     });
     server.listen(0);
     await new Promise((r) => server.once("listening", r));
-    return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen, close: () => server.close() };
+    return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen, streamed, bodies, close: () => server.close() };
   }
 
   const ask = async (model: ReturnType<typeof createModel>) => {
@@ -342,6 +402,61 @@ describe("createModel: busy providers", () => {
       const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "main", fallbackModels: ["backup"], retries: 1, retryDelayMs: 0 });
       assert.equal(await ask(model), "hi from backup");
       assert.deepEqual(p.seen, ["main", "main", "backup"]);
+    } finally {
+      p.close();
+    }
+  });
+
+  it("an overloaded model gets one retry, then the next model, even with many retries allowed", async () => {
+    const p = await fakeProvider((model) => (model === "main" ? 503 : 200));
+    try {
+      const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "main", fallbackModels: ["backup"], retries: 6, retryDelayMs: 0 });
+      assert.equal(await ask(model), "hi from backup");
+      assert.deepEqual(p.seen, ["main", "main", "backup"]);
+    } finally {
+      p.close();
+    }
+  });
+
+  it("with no other model, an overloaded one keeps its retries", async () => {
+    const p = await fakeProvider((_model, n) => (n <= 3 ? 503 : 200));
+    try {
+      const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "main", retries: 6, retryDelayMs: 0 });
+      assert.equal(await ask(model), "hi from main");
+      assert.equal(p.seen.length, 4);
+    } finally {
+      p.close();
+    }
+  });
+
+  it("noStreaming asks for a whole answer and still streams it to the agent", async () => {
+    const p = await fakeProvider(() => 200);
+    try {
+      const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "main", noStreaming: true, retryDelayMs: 0 });
+      assert.equal(await ask(model), "whole answer from main");
+      assert.deepEqual(p.streamed, [false]);
+    } finally {
+      p.close();
+    }
+  });
+
+  it("leaves earlier reasoning out for OpenAI-compatible hosts (Cerebras rejects it)", async () => {
+    const p = await fakeProvider(() => 200);
+    try {
+      const model = createModel({ provider: "openai-compatible", baseUrl: p.base, apiKey: "k", model: "main", retryDelayMs: 0 });
+      const result = streamText({
+        model,
+        maxRetries: 0,
+        messages: [
+          { role: "user", content: "hi" },
+          { role: "assistant", content: [{ type: "reasoning", text: "thinking about it" }, { type: "text", text: "hello" }] },
+          { role: "user", content: "again" },
+        ],
+      });
+      for await (const part of result.fullStream) if (part.type === "error") throw part.error;
+      const sent = JSON.stringify(p.bodies[0].messages);
+      assert.doesNotMatch(sent, /reasoning|thinking about it/);
+      assert.match(sent, /hello/);
     } finally {
       p.close();
     }

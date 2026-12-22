@@ -201,8 +201,8 @@ async function explainEmpty(db: Db, user: User, filters: SearchFilters, now: Dat
   }
   return {
     note: tryWithout.length
-      ? "Nothing matches every filter. Each entry in try_without says how many restaurants match without that one filter: tell the user what to relax, and never relax diet or allergies."
-      : "Nothing matches, even with one filter dropped. Ask the user what to change.",
+      ? "Nothing matches every filter. Each entry in try_without says how many restaurants match without that one filter: tell the user what to relax, and never relax diet or allergies. Don't name any restaurant or dish that hasn't appeared in a tool result."
+      : "Nothing matches, even with one filter dropped. Tell the user plainly that nothing fits and ask what to change. Don't name any restaurant or dish that hasn't appeared in a tool result.",
     try_without: tryWithout,
   };
 }

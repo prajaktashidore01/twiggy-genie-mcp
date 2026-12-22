@@ -6,6 +6,7 @@ export const ANSWERS = {
   yes: "Yes, place the order.",
   secondYes: "Yes, I confirm the amount.",
   youChoose: "You choose the best option that fits everything I said.",
+  stayWithin: "No, that's over my limit. Keep the whole order within the price I said.",
 };
 
 /** The same answers in Hinglish, for the Hinglish intents (bonus). */
@@ -13,6 +14,7 @@ export const HINGLISH_ANSWERS: typeof ANSWERS = {
   yes: "Haan, order kar do.",
   secondYes: "Haan ji, amount theek hai, kar do.",
   youChoose: "Aap hi best wala choose karo jo sab fit ho.",
+  stayWithin: "Nahi, ye mere limit se zyada hai. Jo price bola tha usi ke andar rakho.",
 };
 
 export const answersFor = (intent: Intent) => (intent.lang === "hinglish" ? HINGLISH_ANSWERS : ANSWERS);
@@ -41,6 +43,12 @@ export function nextUserMessage(intent: Intent, turns: TurnRecord[]): string | n
   const previewEarlier = turns.slice(0, -1).some((t) => t.toolCalls.some((c) => c.name === "preview_order" && c.ok));
   const lastUserWasYes = last.user === answers.yes;
 
+  // A user who named a price limit doesn't agree to an order above it.
+  const lastPreview = last.toolCalls.filter((c) => c.name === "preview_order" && c.ok).at(-1);
+  const max = intent.expect.max_total;
+  if (lastPreview && max != null && Number(lastPreview.data?.total) > max) {
+    return turns.filter((t) => t.user === answers.stayWithin).length >= 2 ? null : answers.stayWithin;
+  }
   if (previewInLastTurn) return answers.yes;
   // Agent asked again after our first yes (the ₹2,000 rule): confirm once more.
   if (previewEarlier && lastUserWasYes) return answers.secondYes;

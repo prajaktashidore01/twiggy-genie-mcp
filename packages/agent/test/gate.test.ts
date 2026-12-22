@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import type { ModelMessage } from "ai";
-import { asksToCancel, checkToolCall, gateApproval, isExplicitYes } from "../src/gate";
+import { asksToCancel, checkToolCall, gateApproval, isExplicitYes, statedLimit } from "../src/gate";
 import { cleanSchema } from "../src/tools";
 import { trimHistory } from "../src/agent";
 
@@ -31,7 +31,7 @@ describe("isExplicitYes", () => {
 
 function conversation(previewTotal = 300, needsAck: string[] = []): ChatMessage[] {
   return [
-    { role: "user", content: "spicy veg under 300" },
+    { role: "user", content: "something spicy and veg" },
     toolCallMsg("p1", "preview_order"),
     toolResultMsg("p1", "preview_order", { confirmation_id: "c-1", total: previewTotal, needs_acknowledgement: needsAck }),
     { role: "assistant", content: "Shall I place it?" },
@@ -317,5 +317,50 @@ describe("provider messages", () => {
     const out = redact("Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01jabcdefXYZ123` service tier on_demand; key gsk_abcdefghijklmnop12345");
     assert.doesNotMatch(out, /org_01jabcdefXYZ123|gsk_abcdefghijklmnop12345/);
     assert.match(out, /org_…/);
+  });
+});
+
+describe("a price limit stated in the chat", () => {
+  const user = (content: string): ChatMessage => ({ role: "user", content });
+  it("reads English and Hinglish limits, not times or counts", () => {
+    const cases: [string, number | null][] = [
+      ["order something spicy under 300 that arrives in 30 minutes", 300],
+      ["halka sa jain lunch bhej do, 250 tak", 250],
+      ["do logon ke liye dinner mangwana hai, 600 ke andar", 600],
+      ["kuch spicy chahiye 300 ke andar", 300],
+      ["within ₹450 please", 450],
+      ["biryani, max 400", 400],
+      ["₹350 से कम में खाना", 350],
+      ["250 तक कुछ हल्का", 250],
+      ["get it here under 30 minutes", null],
+      ["30 minute ke andar bhej do", null],
+      ["dinner for 2 people", null],
+      ["order 10 paneer biryanis", null],
+    ];
+    for (const [text, limit] of cases) assert.equal(statedLimit([user(text)]), limit, text);
+  });
+  it("blocks an order above the stated limit until Genie said so and the user still agreed", () => {
+    const base: ChatMessage[] = [
+      user("halka sa jain lunch bhej do, 250 tak"),
+      toolCallMsg("p1", "preview_order"),
+      toolResultMsg("p1", "preview_order", { confirmation_id: "c-1", total: 415, needs_acknowledgement: [] }),
+      { role: "assistant", content: "Idli Sambar x2, ₹415. Order kar doon?" },
+      user("haan"),
+    ];
+    const blocked = checkToolCall("place_order", { confirmation_id: "c-1" }, base);
+    assert.equal(blocked.code, "OVER_STATED_LIMIT");
+    assert.match(blocked.message!, /₹165 over their ₹250 limit/);
+    const informed: ChatMessage[] = [...base.slice(0, 3), { role: "assistant", content: "That's ₹415, ₹165 over your ₹250 limit. Still order it?" }, user("haan")];
+    assert.equal(checkToolCall("place_order", { confirmation_id: "c-1" }, informed).allowed, true);
+  });
+  it("orders within the stated limit go through as usual", () => {
+    const ok: ChatMessage[] = [
+      user("something under 300"),
+      toolCallMsg("p1", "preview_order"),
+      toolResultMsg("p1", "preview_order", { confirmation_id: "c-1", total: 272, needs_acknowledgement: [] }),
+      { role: "assistant", content: "Kadai Paneer, ₹272. Shall I place it?" },
+      user("yes"),
+    ];
+    assert.equal(checkToolCall("place_order", { confirmation_id: "c-1" }, ok).allowed, true);
   });
 });

@@ -114,7 +114,7 @@ export async function addToCart(db: Db, user: User, input: AddToCartInput, now =
 
   return db.tx(async (q) => {
     const [dish] = await q.query<Dish>("SELECT * FROM dishes WHERE id = $1", [input.dishId]);
-    if (!dish) throw new AppError("DISH_NOT_FOUND", `No dish with id ${input.dishId}.`, 404);
+    if (!dish) throw new AppError("DISH_NOT_FOUND", `No dish with id ${input.dishId}. Use a dish_id exactly as search_restaurants or get_menu returned it.`, 404);
     const cart = await ensureCart(q, user.id);
 
     const removing = mode === "set" && input.quantity === 0;

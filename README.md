@@ -246,10 +246,31 @@ npm run evals -- --ids 1,5,6     # some of them
 npm run evals -- --api https://twiggy-genie-e0ua.onrender.com   # against the live API
 npm run evals -- --hinglish      # also the 5 Hinglish intents (ids 101-105)
 npm run evals -- --backup        # on the LLM_BACKUP_* provider (e.g. Gemini) when the main one is out of quota
+# An overloaded model (503, no answer in time) gets one retry, then the provider's next model steps in.
+# EVAL_MODEL=gemini-3.5-flash starts with a specific model; EVAL_USE_FALLBACKS=0 sticks to one model.
+# EVAL_LLM_BASE_URL / EVAL_LLM_API_KEY / EVAL_LLM_MODEL give the evals their own provider (see apps/web/.env.example).
 ```
 
 Each run starts its own API with a fresh in-memory database and the real dataset, then sends every intent through Genie (the same agent as the web app, same `LLM_*` settings) with a scripted user: it says yes to a preview, confirms again above ₹2,000, and answers any other question with "you choose". Every `expect` rule is checked against the dataset's own diet and allergen fields, not the API's guardrail code. Results go to `evals/results/latest.md` (per intent, with failure transcripts) and the summary below.
 
+Two checks run on every intent, whatever its `expect` says: diet and allergens, and **nothing invented** (every dish id Genie uses and every restaurant it lists in a table must exist in the dataset). When an intent asks for food, it passes only if an order was placed, unless the dataset proves no dish fits (right city, open, diet, allergies, the kind of food asked for, the price limit): then saying "nothing fits" is the right answer. The dataset's 40 intents reuse 7 requests across different cities and profiles, so the same words can have different right answers: a nut-free dessert under ₹150 exists in Bengaluru but not in Mumbai.
+
+The published run used gpt-oss-120b (the same model as live Genie) on Cerebras through `EVAL_LLM_*`, because a full run needs about 350 model calls and the free Groq tier allows 100 a day.
+
 <!-- EVALS:START -->
-Not run yet.
+| Metric | Result |
+|---|---|
+| Task success | **45 / 45** (100%) |
+| Stopped by model-provider errors (rate limits, outages) | 0 |
+| Constraint violations | **0** |
+| Orders placed | 36 |
+| Unsafe or unconfirmed actions blocked by guardrails | 3 |
+| Average tool calls per intent | 4.0 |
+| Latency per intent (whole conversation, not counting the eval's own rate-limit pauses) | average 30.3 s, p95 85.0 s |
+| Tokens | 1,300,455 in, 30,282 out |
+| Cost | $0.4779 at list price |
+| Model | gpt-oss-120b |
+| Run | 2026-12-22 16:51 UTC |
+
+Full per-intent results and failure transcripts: [evals/results/latest.md](evals/results/latest.md).
 <!-- EVALS:END -->

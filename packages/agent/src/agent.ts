@@ -222,6 +222,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     }
 
     result.history = [...messages, ...(await stream.responseMessages)];
+    if (finishReason !== "tool-calls") await previewIfMissing(connection, result, onEvent);
     if (finishReason === "tool-calls") {
       // Stopped by the step limit while still calling tools.
       const fallback = "Sorry, that took more steps than I can do in one go. Could you tell me a bit more about what you'd like?";
@@ -235,6 +236,38 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   } finally {
     await connection.close().catch(() => {});
   }
+}
+
+/**
+ * Safety net for "Shall I place it?" without a preview. The model sometimes changes the cart
+ * and asks for a yes without calling preview_order, so there's no confirmation id and the
+ * user's yes can't order anything. If this turn changed the cart and no preview followed,
+ * the preview is made here, as if Genie had called it before its reply: the user sees the
+ * ticket, and their yes works. Nothing is ordered: place_order still needs that yes.
+ */
+async function previewIfMissing(
+  connection: { call(name: string, args: Record<string, unknown>): Promise<ToolResult> },
+  result: TurnResult,
+  onEvent: (event: AgentEvent) => void,
+): Promise<void> {
+  const calls = result.toolCalls;
+  const lastIndex = (name: string) => calls.map((c) => c.ok && c.name === name).lastIndexOf(true);
+  const lastChange = lastIndex("add_to_cart");
+  const lastPreview = lastIndex("preview_order");
+  if (lastChange < 0 || lastPreview > lastChange || calls.some((c) => c.ok && c.name === "place_order")) return;
+
+  const preview = await connection.call("preview_order", {}).catch(() => null);
+  if (!preview?.ok) return; // e.g. the cart is empty again
+  const id = `auto_preview_${Date.now()}`;
+  const call: ModelMessage = { role: "assistant", content: [{ type: "tool-call", toolCallId: id, toolName: "preview_order", input: {} }] };
+  const output: ModelMessage = { role: "tool", content: [{ type: "tool-result", toolCallId: id, toolName: "preview_order", output: { type: "json", value: preview.data as never } }] };
+  // Before Genie's closing words, where its own preview_order call would have been.
+  const at = result.history.length - (result.history.at(-1)?.role === "assistant" ? 1 : 0);
+  result.history.splice(at, 0, call, output);
+  result.toolCalls.push({ name: "preview_order", args: {}, ok: true, data: preview.data });
+  onEvent({ type: "tool_call", id, name: "preview_order", args: {} });
+  onEvent({ type: "tool_result", id, name: "preview_order", ok: true, summary: summarize("preview_order", true, preview.data) });
+  onEvent({ type: "preview", preview: preview.data });
 }
 
 export { messageText };

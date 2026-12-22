@@ -10,6 +10,7 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createGroq } from "@ai-sdk/groq";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { simulateStreamingMiddleware, wrapLanguageModel } from "ai";
 import {
   APICallError,
   type LanguageModelV4,
@@ -43,6 +44,11 @@ export interface ModelConfig {
   budgetMs?: number;
   /** A second provider (e.g. Groq) used when every model above is busy or too slow. */
   backup?: ModelConfig;
+  /**
+   * Ask for whole answers instead of a stream (the agent still sees a stream). For providers
+   * whose streams end oddly, and for evals, which don't need tokens as they arrive.
+   */
+  noStreaming?: boolean;
 }
 
 /** Optional hooks: the eval script uses them to pace requests and count tokens per model. */
@@ -181,6 +187,17 @@ export function allowNullForOptional(schema: unknown): unknown {
   return { ...s, properties };
 }
 
+/**
+ * OpenAI-compatible hosts (e.g. Cerebras) reject the model's earlier reasoning when it is sent
+ * back as `reasoning_content`. Genie doesn't need it again, so it's left out of the history.
+ */
+export function promptFor(config: ModelConfig, prompt: LanguageModelV4CallOptions["prompt"]): LanguageModelV4CallOptions["prompt"] {
+  if (config.provider !== "openai-compatible") return prompt;
+  return prompt.map((message) =>
+    message.role === "assistant" ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") } : message,
+  );
+}
+
 function toolsFor(config: ModelConfig, tools: LanguageModelV4CallOptions["tools"]) {
   if (config.provider === "google" || !tools) return tools;
   return tools.map((t) => (t.type === "function" ? { ...t, inputSchema: allowNullForOptional(t.inputSchema) as typeof t.inputSchema } : t));
@@ -202,10 +219,17 @@ interface Candidate {
 
 function candidatesFor(config: ModelConfig, make: typeof providerModel): Candidate[] {
   const ids = [config.model, ...(config.fallbackModels ?? [])].filter((id, i, all) => all.indexOf(id) === i);
-  return ids.map((id) => ({ id, config, model: make(config, id) }));
+  return ids.map((id) => {
+    const model = make(config, id);
+    return { id, config, model: config.noStreaming ? wrapLanguageModel({ model, middleware: simulateStreamingMiddleware() }) : model };
+  });
 }
 
-type Failure = { kind: "busy" | "daily" | "fatal"; message: string; waitSeconds?: number };
+/**
+ * `overloaded`: the model itself is swamped (503 "high demand", no answer in time, dropped
+ * connection). Another model usually answers at once, so after one retry we move on.
+ */
+type Failure = { kind: "busy" | "daily" | "fatal"; message: string; waitSeconds?: number; overloaded?: boolean };
 
 /** Provider account ids (e.g. Groq's org_...) don't belong in chats, logs or eval reports. */
 export function redact(text: string): string {
@@ -218,7 +242,7 @@ function classify(error: unknown, model: string, timedOut: boolean, timeoutMs: n
 }
 
 function classifyRaw(error: unknown, model: string, timedOut: boolean, timeoutMs: number): Failure {
-  if (timedOut) return { kind: "busy", message: `${model} didn't answer within ${Math.round(timeoutMs / 1000)}s` };
+  if (timedOut) return { kind: "busy", message: `${model} didn't answer within ${Math.round(timeoutMs / 1000)}s`, overloaded: true };
   if (APICallError.isInstance(error)) {
     const status = error.statusCode ?? 0;
     const detail = `${error.responseBody ?? ""} ${error.message}`;
@@ -233,13 +257,14 @@ function classifyRaw(error: unknown, model: string, timedOut: boolean, timeoutMs
     }
     if (RETRYABLE.has(status) || (!status && error.isRetryable)) {
       const header = Number(error.responseHeaders?.["retry-after"]);
-      return { kind: "busy", message, waitSeconds: header || parseWait(detail) };
+      const overloaded = status === 503 || status === 529 || /high demand|overloaded|UNAVAILABLE/i.test(detail);
+      return { kind: "busy", message, waitSeconds: header || parseWait(detail), overloaded };
     }
     return { kind: "fatal", message };
   }
   const text = (error as Error)?.message ?? String(error);
   // fetch failures (DNS, reset connections) are worth another try
-  if (/fetch failed|ECONNRESET|ETIMEDOUT|socket|network/i.test(text)) return { kind: "busy", message: `network error: ${text}` };
+  if (/fetch failed|ECONNRESET|ETIMEDOUT|socket|network/i.test(text)) return { kind: "busy", message: `network error: ${text}`, overloaded: true };
   return { kind: "fatal", message: text };
 }
 
@@ -258,8 +283,9 @@ export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: t
       const groupConfig = group[0].config;
       const started = Date.now();
       if (g > 0) console.warn(`[llm] ${lastError}. Switching to the backup provider (${groupConfig.model}).`);
-      models: for (const candidate of group) {
+      models: for (const [c, candidate] of group.entries()) {
         tried++;
+        const hasNext = c < group.length - 1 || g < groups.length - 1;
         const retries = candidate.config.retries ?? 1;
         const baseDelay = candidate.config.retryDelayMs ?? 1000;
         const timeoutMs = candidate.config.timeoutMs ?? 20000;
@@ -279,6 +305,7 @@ export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: t
               maxOutputTokens: options.maxOutputTokens ?? candidate.config.maxTokens,
               temperature: options.temperature ?? candidate.config.temperature,
               providerOptions: { ...providerOptionsFor(candidate.config), ...options.providerOptions },
+              prompt: promptFor(candidate.config, options.prompt),
               tools: toolsFor(candidate.config, options.tools),
             });
             clearTimeout(timer);
@@ -292,6 +319,10 @@ export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: t
             if (failure.kind === "daily") {
               daily++;
               console.warn(`[llm] ${failure.message}, trying the next model`);
+              continue models;
+            }
+            if (failure.overloaded && attempt >= 1 && hasNext) {
+              console.warn(`[llm] ${failure.message.slice(0, 160)}, still overloaded: trying the next model`);
               continue models;
             }
             const maxWait = groupConfig.budgetMs && groupConfig.budgetMs > 60000 ? 60 : 20;
