@@ -360,7 +360,28 @@ function arg(name: string): string | undefined {
   return undefined;
 }
 
+/**
+ * --report: rebuild latest.md and the README results from latest.json, with no model calls.
+ * Saved conversations are scored again with today's checks. Useful after editing the README.
+ */
+function rebuildReport(): void {
+  const outDir = resolve(ROOT, arg("out") ?? "evals/results");
+  const file = resolve(outDir, "latest.json");
+  if (!existsSync(file)) throw new Error(`No ${file} yet: run the evals first.`);
+  const saved = JSON.parse(readFileSync(file, "utf8")) as { summary: Summary; usage: Record<string, ModelUsage>; results: IntentResult[] };
+  const dishes = loadDishes();
+  const restaurants = loadRestaurants();
+  const results = saved.results.map((r) => ({ ...r, score: score(r, r.turns, ordersFromTurns(r.turns), dishes, restaurants) }));
+  const s = summarize(results, new Map(Object.entries(saved.usage ?? {})), saved.summary.models, new Date(saved.summary.ranAt));
+  writeFileSync(file, JSON.stringify({ summary: s, usage: saved.usage, results }, null, 2));
+  writeFileSync(resolve(outDir, "latest.md"), report(results, s));
+  const readmePath = resolve(ROOT, "README.md");
+  writeFileSync(readmePath, updateReadme(readFileSync(readmePath, "utf8"), s));
+  console.log(`${summaryTable(s)}\n\nRebuilt latest.md and the README results from latest.json (no model calls).`);
+}
+
 async function main() {
+  if (process.argv.includes("--report") || process.env.EVAL_REPORT === "1") return rebuildReport();
   for (const file of [resolve(ROOT, "apps/web/.env.local"), resolve(ROOT, ".env")]) {
     if (existsSync(file)) process.loadEnvFile(file);
   }

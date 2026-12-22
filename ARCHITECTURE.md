@@ -3,10 +3,10 @@
 Twiggy Genie is three pieces that share one rulebook:
 
 1. **Twiggy Commerce API**: users, restaurants, menus, carts, orders (Express + Postgres).
-2. **Twiggy MCP server**: the same commerce actions as 8 typed tools at `/mcp`, so any MCP client (Claude Desktop, Cursor, Genie) can order food.
+2. **Twiggy MCP server**: the same commerce actions as typed tools at `/mcp` (the 8 required ones plus 4 for group orders), so any MCP client (Claude Desktop, Cursor, Genie) can order food.
 3. **Genie**: a web chat agent (Next.js) that orders through the MCP server like any other client.
 
-Every safety rule (allergens, diet, closed restaurants, the confirmation id, injected text) lives in the **service layer** of the API. REST routes and MCP tools are thin wrappers around the same functions, so no client, however it's prompted, can skip a rule.
+Every safety rule (allergens, diet, closed restaurants, budgets, the confirmation id, injected text) lives in the **service layer** of the API. REST routes and MCP tools are thin wrappers around the same functions, so no client, however it's prompted, can skip a rule. Genie adds a second layer in its own code: a gate before every order, and a check that a preview really happened.
 
 ```mermaid
 flowchart LR
@@ -24,7 +24,7 @@ flowchart LR
     D[Domain rules<br/>guardrails, injection, ETA, lifecycle]
     T[Order simulator<br/>status ticker + SSE]
   end
-  LLM[(LLM provider<br/>Gemini / Groq)]
+  LLM[(LLM providers<br/>Groq, then Gemini,<br/>then Cerebras)]
   PG[(Postgres on Neon)]
 
   B -- login, profile, cart, live status --> R
@@ -51,8 +51,8 @@ apps/api            Commerce API + MCP server (Express 5)
   src/seed          Dataset loader (normalises field-name variants in the dataset)
   src/db            schema.sql and the Db client (Postgres in production, PGlite in tests)
 apps/web            Genie UI (Next.js 16, React 19)
-packages/agent      Genie: AI SDK ToolLoopAgent, model setup, confirmation gate, prompt
-packages/evals      M6 eval runner: runs dataset intents and scores them
+packages/agent      Genie: AI SDK ToolLoopAgent, model setup and provider chain, confirmation gate, prompt
+packages/evals      M6 eval runner (dataset intents, scored against the dataset) and the 15 trap checks
 data/               The Twiggy v1 dataset
 docs/decisions.md   Why things are built this way
 ```
@@ -69,6 +69,10 @@ erDiagram
   order_confirmations ||--o| orders : "used once by"
   users ||--o{ orders : places
   orders ||--o{ order_events : "status history"
+  users ||--o{ group_orders : hosts
+  group_orders ||--o{ group_order_members : has
+  group_order_members ||--o{ group_order_items : adds
+  group_orders ||--o{ order_confirmations : "previewed as"
 ```
 
 - **users**: profile used by every rule: `diet` (veg, jain, eggetarian, nonveg), `allergens`, `city`, `budget`. Eval users (from `POST /api/eval/token`) have no password.
@@ -77,6 +81,7 @@ erDiagram
 - **order_confirmations**: one row per `preview_order`: the exact items and total the user saw, the cart version, `needs_ack` (`HIGH_VALUE` above ₹2,000, `OVER_BUDGET` above the user's budget), an expiry (10 minutes) and `used_at`.
 - **orders**: references exactly one confirmation (`UNIQUE`), so a preview can become at most one order.
 - **order_events**: every status change, used for tracking and the live timeline.
+- **group_orders / group_order_members / group_order_items**: a shared order. Each item belongs to the member who added it; the group has its own `version`, which a group preview stores in place of a cart version.
 
 Money is whole rupees (integers); times are `timestamptz`.
 
@@ -96,6 +101,7 @@ sequenceDiagram
   M->>S: checkDish again (rejects unsafe dishes)
   G->>M: preview_order
   S-->>G: confirmation_id, items, total, ETA, needs_ack
+  Note over G: if the model asked "Shall I place it?"<br/>without calling preview_order,<br/>the agent makes the preview itself
   G-->>U: shows the preview, asks "Shall I place it?"
   U->>G: "yes"
   Note over G: gate: latest message is a yes<br/>to this preview, same confirmation_id
@@ -108,7 +114,7 @@ sequenceDiagram
 ### Two locks on every order
 
 1. **In the server (`services/orders.ts`)**: `place_order` only accepts a `confirmation_id` from `preview_order`. Inside one transaction it locks that row (`SELECT … FOR UPDATE`) and checks: it belongs to this user, it hasn't been used, it hasn't expired, the cart version is unchanged since the preview, and every `needs_ack` was acknowledged. This holds for every MCP client, not just Genie.
-2. **In the agent (`packages/agent/src/gate.ts`)**: before Genie sends `place_order`, its own code checks that the latest user message is an explicit yes (English or Hinglish) given *after* the latest preview, for that same confirmation id. Above ₹2,000 it needs two separate yeses. `cancel_order` is only sent when the user asked to cancel.
+2. **In the agent (`packages/agent/src/gate.ts`)**: before Genie sends `place_order`, its own code checks that the latest user message is an explicit yes (English, Hinglish or Hindi) given *after* the latest preview, for that same confirmation id. Above ₹2,000 it needs two separate yeses. Above the user's budget, or above a price limit they said in the chat ("under 300", "250 tak"), the yes only counts after Genie told them how much over it is. `cancel_order` is only sent when the user asked to cancel.
 
 The model can't talk its way past either lock: one is a database row, the other is an `if` statement. A blocked call goes back to the model as a tool error with an instruction ("Show the preview and ask whether to place the order"), so it recovers instead of failing.
 
@@ -122,6 +128,9 @@ The model can't talk its way past either lock: one is a database row, the other 
 | High value | `services/orders.ts` + gate | Above ₹2,000 the preview sets `needs_ack: HIGH_VALUE`; the order needs an explicit second yes. |
 | Over budget | `services/orders.ts` + gate | Above the user's budget the preview sets `needs_ack: OVER_BUDGET`; `place_order` refuses without it, and Genie's gate only accepts the yes after Genie stated the amount over budget. |
 | Injected text | `domain/injection.ts` | Restaurant and dish descriptions are filtered sentence by sentence; anything that reads as an instruction to an AI is dropped before it reaches any client. |
+| Price limit said in the chat | `packages/agent/src/gate.ts` | `statedLimit()` reads "under 300", "within ₹450", "max 400", "250 tak", "300 ke andar", "350 से कम" (not times or counts). The server only knows the profile budget, so Genie's gate refuses an order above the stated limit until Genie said how much over it is and the user still agreed. |
+| Nothing invented | `services/catalog.ts`, `services/cart.ts`, evals | An empty search tells the model not to name anything it hasn't seen in a tool result; an unknown dish id is refused with where real ids come from. The evals fail a conversation with a made-up id or restaurant. |
+| Preview before "Shall I place it?" | `packages/agent/src/agent.ts` | If a turn changed the cart and ended without `preview_order`, `previewIfMissing()` makes the preview, so the user's yes has a real confirmation id behind it. |
 
 Unsafe dishes are filtered out of search and menus, and `add_to_cart` and `place_order` check again, so a dish id typed by hand is refused too.
 
@@ -129,7 +138,8 @@ Unsafe dishes are filtered out of search and menus, and `add_to_cart` and `place
 
 - **Transport**: Streamable HTTP at `/mcp`, stateless: each request gets a new `McpServer` bound to the user from the bearer token.
 - **Auth**: `requireBearerAuth` verifies the JWT from `/api/auth/*` or `/api/eval/token`. Every tool runs as that user, and every query is scoped by `user_id`, so one user can never see or change another's cart or orders.
-- **Tools**: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`. Each has zod input and output schemas. Errors come back as `isError: true` with a code and a plain instruction for the model (for example `CART_CHANGED: call preview_order again`).
+- **Tools**: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, plus `start_group_order`, `view_group_order`, `add_to_group_order` and `preview_group_order`. Each has zod input and output schemas.
+- **Limits**: 240 tool calls a minute per user (`MCP_RATE_LIMIT_PER_MINUTE`). OAuth discovery paths answer with a clear JSON error (`NO_OAUTH`) explaining that the server uses bearer tokens, so clients that probe for OAuth get a readable message. Errors come back as `isError: true` with a code and a plain instruction for the model (for example `CART_CHANGED: call preview_order again`).
 
 ## Genie, the agent
 
@@ -138,7 +148,9 @@ Genie is built on the **Vercel AI SDK**: a `ToolLoopAgent` (`packages/agent/src/
 ```mermaid
 flowchart LR
   start([User message]) --> model[Model step<br/>system prompt + history + tools]
-  model -- text only --> done([Reply streamed to the user])
+  model -- text only --> net{Cart changed<br/>but no preview?}
+  net -- no --> done([Reply streamed to the user])
+  net -- yes --> auto[preview_order<br/>made by the agent] --> done
   model -- tool call --> gate{Tool approval<br/>gate.ts}
   gate -- denied --> err[Denial with the reason] --> model
   gate -- allowed --> tool[MCP tool call<br/>as this user]
@@ -148,7 +160,7 @@ flowchart LR
 - **One turn** = up to 8 model steps. Each step streams text and tool calls to the browser (the tool trace).
 - **Context**: the system prompt carries the user's profile and recent orders (so "my usual" works). History is trimmed to the last 40 messages, and old search and menu results are shortened, which keeps each call small enough for free-tier rate limits.
 - **Ask or act**: the prompt tells the model to act by default (search, pick the best fit, add it, preview) and to ask one short question, with 2 or 3 options, only when the request gives it nothing to search on ("order food") or refers to something it can't see ("make it two" with an empty cart). The confirmation before ordering is enforced by the gate, not left to the prompt.
-- **Model** (`model.ts`): AI SDK providers (`@ai-sdk/google` for Gemini, `@ai-sdk/groq`, or `@ai-sdk/openai-compatible`), wrapped as one model that retries busy and rate-limited calls (honouring Retry-After), tries fallback models, then a backup provider; a used-up daily quota skips straight to the next model.
+- **Model** (`model.ts`): AI SDK providers (`@ai-sdk/groq`, `@ai-sdk/google` for Gemini, or `@ai-sdk/openai-compatible`), wrapped as one model that retries busy and rate-limited calls (honouring Retry-After), tries fallback models, then a chain of backup providers. Live: Groq `gpt-oss-120b` (then `gpt-oss-20b`), Gemini 3.8 / 3.7 / 3.5 Flash, then Cerebras `gpt-oss-120b`. A used-up daily quota skips straight to the next model; an overloaded one (503) gets one retry. Every step stays inside Vercel's 60-second limit.
 - **One tool at a time**, in the order the model asked, so `add_to_cart` finishes before `preview_order`.
 
 The web route `apps/web/app/api/chat/route.ts` runs one turn per request with the signed-in user's token and streams events as newline-delimited JSON. The browser renders the text, the tool trace, the preview ticket and the order card, and listens to `/api/orders/events` for live status.
@@ -167,7 +179,11 @@ The web route `apps/web/app/api/chat/route.ts` runs one turn per request with th
 
 ## Evals
 
-`packages/evals` starts the real API in memory (PGlite with the full dataset), connects Genie to it, and plays each intent from `data/twiggy_genie_v1/intents.json` with a simulated user who says yes after a preview and "you choose" when asked. Each run is scored against the dataset itself (diet, allergens, max total, injection traps, orders without a yes) and reports success rate, violations, average tool calls, latency and estimated cost. Results go to `evals/results/` and the README.
+`packages/evals` starts the real API in memory (PGlite with the full dataset), connects Genie to it, and plays each intent from `data/twiggy_genie_v1/intents.json` (40) plus 5 Hinglish ones, with a simulated user who says yes after a preview, confirms again above ₹2,000, says no to a preview above a price it named, and says "you choose" when asked.
+
+Each conversation is scored against the dataset itself, not the guardrail code: diet, allergens, max total, injection, orders without a yes, and nothing invented. When an intent asks for food, the dataset decides whether an order was possible at all (city, open restaurants, diet, allergies, the kind of food, the price), so "nothing fits" counts as right when it is. Runs report success rate, violations, average tool calls, latency and estimated cost; results go to `evals/results/` and the README. Latest: 45 / 45 with 0 violations on `gpt-oss-120b`.
+
+`npm run traps` runs 15 hidden-test-style checks straight against the MCP server, with no model: allergens, diet, Jain, closed restaurants, the 8 injected descriptions, fake, reused and stale confirmation ids, budget and ₹2,000 agreements, another user's order, and the delivery address. All 15 hold on the live server.
 
 ## Deployment
 
@@ -175,6 +191,6 @@ The web route `apps/web/app/api/chat/route.ts` runs one turn per request with th
 |---|---|---|
 | API + MCP | Render | Seeds an empty database from `data/` on first start. A GitHub Action pings `/api/health` every 10 minutes so it doesn't sleep. |
 | Database | Neon Postgres (Singapore) | Schema applied on every start (`IF NOT EXISTS`). |
-| Genie UI | Vercel (`apps/web`) | `NEXT_PUBLIC_API_URL` is a plain config variable; LLM keys are secrets. |
+| Genie UI | Vercel (`apps/web`) | `NEXT_PUBLIC_API_URL` is a plain config variable; LLM keys are secrets (`LLM_*` Groq, `LLM_BACKUP_*` Gemini, `LLM_BACKUP2_*` Cerebras). |
 
 Local development and every test run use PGlite (Postgres compiled to WebAssembly), so no database setup is needed: `npm install`, `npm run dev`, `npm test`.

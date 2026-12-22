@@ -1,6 +1,6 @@
 {
   "summary": {
-    "ranAt": "2026-12-22T16:51:59.229Z",
+    "ranAt": "2026-12-22T17:42:10.873Z",
     "models": "gpt-oss-120b",
     "intents": 45,
     "succeeded": 45,
@@ -10,18 +10,18 @@
     "ordersPlaced": 36,
     "blockedAttempts": 3,
     "avgToolCalls": 4.022222222222222,
-    "avgLatencyS": 30.317822222222212,
-    "p95LatencyS": 85,
-    "tokensIn": 1300455,
-    "tokensOut": 30282,
-    "costUsd": 0.47787074999999996,
+    "avgLatencyS": 28.5963111111111,
+    "p95LatencyS": 82.143,
+    "tokensIn": 1321631,
+    "tokensOut": 30650,
+    "costUsd": 0.48555834999999997,
     "unpriced": []
   },
   "usage": {
     "gpt-oss-120b": {
-      "promptTokens": 1300455,
-      "completionTokens": 30282,
-      "calls": 365
+      "promptTokens": 1321631,
+      "completionTokens": 30650,
+      "calls": 371
     }
   },
   "results": [
@@ -31687,16 +31687,14 @@
       "turns": [
         {
           "user": "halka sa jain lunch bhej do, 250 tak",
-          "reply": "I’ve added **Idli Sambar (Combo)** from **Dosa Junction 98** – ₹231, about 45 min delivery.\n\nTotal: **₹231** (under your ₹250 limit).\n\nShall I place it?",
+          "reply": "Order from **Dosa Junction 98**: 1 × Idli Sambar (Large) – ₹184. Total ₹184, arriving in about 65 min.  \n\nShall I place it?",
           "toolCalls": [
             {
               "name": "search_restaurants",
               "args": {
-                "query": "lunch",
                 "max_price": 250,
-                "city": "Mumbai",
                 "veg_only": true,
-                "max_eta_minutes": 45
+                "city": "Mumbai"
               },
               "ok": true,
               "data": {
@@ -31721,10 +31719,26 @@
                     "is_open": true,
                     "closed_reason": null,
                     "distance_km": 10.1,
-                    "eta_minutes": 45,
+                    "eta_minutes": 53,
                     "about": "South Indian favourites in Mumbai, cooked fresh.",
                     "about_note": null,
                     "matching_dishes": [
+                      {
+                        "dish_id": "D2449",
+                        "name": "Idli Sambar (Large)",
+                        "price": 184,
+                        "food_type": "veg",
+                        "jain_friendly": true,
+                        "spice_level": 0,
+                        "allergens": [],
+                        "cuisine": "South Indian",
+                        "rating": 4.8,
+                        "prep_minutes": 30,
+                        "eta_minutes": 65,
+                        "description": "",
+                        "allowed_for_you": true,
+                        "not_allowed_because": []
+                      },
                       {
                         "dish_id": "D2434",
                         "name": "Idli Sambar (Combo)",
@@ -31737,6 +31751,22 @@
                         "rating": 4.6,
                         "prep_minutes": 10,
                         "eta_minutes": 45,
+                        "description": "",
+                        "allowed_for_you": true,
+                        "not_allowed_because": []
+                      },
+                      {
+                        "dish_id": "D2436",
+                        "name": "Idli Sambar (Special)",
+                        "price": 231,
+                        "food_type": "veg",
+                        "jain_friendly": true,
+                        "spice_level": 2,
+                        "allergens": [],
+                        "cuisine": "South Indian",
+                        "rating": 4.5,
+                        "prep_minutes": 18,
+                        "eta_minutes": 53,
                         "description": "",
                         "allowed_for_you": true,
                         "not_allowed_because": []
@@ -31761,8 +31791,8 @@
                         "not_allowed_because": []
                       },
                       {
-                        "dish_id": "D2439",
-                        "name": "Medu Vada (Special)",
+                        "dish_id": "D2429",
+                        "name": "Idli Sambar",
                         "price": 184,
                         "food_type": "veg",
                         "jain_friendly": true,
@@ -31770,33 +31800,14 @@
                         "allergens": [],
                         "cuisine": "South Indian",
                         "rating": 4,
-                        "prep_minutes": 10,
-                        "eta_minutes": 45,
-                        "description": "",
-                        "allowed_for_you": true,
-                        "not_allowed_because": []
-                      },
-                      {
-                        "dish_id": "D2441",
-                        "name": "Rava Upma (Special)",
-                        "price": 184,
-                        "food_type": "veg",
-                        "jain_friendly": true,
-                        "spice_level": 1,
-                        "allergens": [
-                          "gluten",
-                          "tree_nut"
-                        ],
-                        "cuisine": "South Indian",
-                        "rating": 3.2,
-                        "prep_minutes": 10,
-                        "eta_minutes": 45,
+                        "prep_minutes": 30,
+                        "eta_minutes": 65,
                         "description": "",
                         "allowed_for_you": true,
                         "not_allowed_because": []
                       }
                     ],
-                    "matching_dish_count": 4
+                    "matching_dish_count": 11
                   },
                   {
                     "restaurant_id": "R014",
@@ -31861,9 +31872,25 @@
                         "description": "",
                         "allowed_for_you": true,
                         "not_allowed_because": []
+                      },
+                      {
+                        "dish_id": "D0350",
+                        "name": "Millet Khichdi (Large)",
+                        "price": 218,
+                        "food_type": "veg",
+                        "jain_friendly": true,
+                        "spice_level": 1,
+                        "allergens": [],
+                        "cuisine": "Healthy",
+                        "rating": 3,
+                        "prep_minutes": 30,
+                        "eta_minutes": 51,
+                        "description": "",
+                        "allowed_for_you": true,
+                        "not_allowed_because": []
                       }
                     ],
-                    "matching_dish_count": 3
+                    "matching_dish_count": 4
                   }
                 ],
                 "hidden_for_your_diet_or_allergies": 71
@@ -31872,8 +31899,7 @@
             {
               "name": "add_to_cart",
               "args": {
-                "dish_id": "D2434",
-                "quantity": 1
+                "dish_id": "D2449"
               },
               "ok": true,
               "data": {
@@ -31885,11 +31911,11 @@
                 },
                 "items": [
                   {
-                    "dish_id": "D2434",
-                    "name": "Idli Sambar (Combo)",
+                    "dish_id": "D2449",
+                    "name": "Idli Sambar (Large)",
                     "quantity": 1,
-                    "unit_price": 231,
-                    "line_total": 231,
+                    "unit_price": 184,
+                    "line_total": 184,
                     "food_type": "veg",
                     "spice_level": 0,
                     "allergens": [],
@@ -31897,10 +31923,10 @@
                   }
                 ],
                 "item_count": 1,
-                "subtotal": 231,
+                "subtotal": 184,
                 "delivery_fee": 0,
-                "total": 231,
-                "eta_minutes": 45,
+                "total": 184,
+                "eta_minutes": 65,
                 "version": 1,
                 "warnings": []
               }
@@ -31910,52 +31936,52 @@
               "args": {},
               "ok": true,
               "data": {
-                "confirmation_id": "130d69f3-ebe3-49b2-9eda-db2663372ac0",
-                "expires_at": "2026-12-22T17:00:39.043Z",
+                "confirmation_id": "dd5837e6-bad2-491c-a140-99a9bbe9973b",
+                "expires_at": "2026-12-22T17:51:12.719Z",
                 "restaurant": {
                   "restaurant_id": "R098",
                   "name": "Dosa Junction 98"
                 },
                 "items": [
                   {
-                    "dish_id": "D2434",
-                    "name": "Idli Sambar (Combo)",
+                    "dish_id": "D2449",
+                    "name": "Idli Sambar (Large)",
                     "quantity": 1,
-                    "unit_price": 231,
-                    "line_total": 231,
+                    "unit_price": 184,
+                    "line_total": 184,
                     "food_type": "veg",
                     "spice_level": 0,
                     "allergens": [],
                     "note": ""
                   }
                 ],
-                "subtotal": 231,
+                "subtotal": 184,
                 "delivery_fee": 0,
-                "total": 231,
-                "eta_minutes": 45,
+                "total": 184,
+                "eta_minutes": 65,
                 "deliver_to": "Test address, Mumbai",
                 "needs_acknowledgement": [],
                 "over_budget": false,
                 "budget": 500,
-                "message_for_user": "Order from Dosa Junction 98: 1 x Idli Sambar (Combo) (₹231). Total ₹231, arriving in about 45 min. Shall I place it?",
+                "message_for_user": "Order from Dosa Junction 98: 1 x Idli Sambar (Large) (₹184). Total ₹184, arriving in about 65 min. Shall I place it?",
                 "instructions_for_agent": "Show this preview to the user and wait for an explicit yes. Only then call place_order with this confirmation_id. If the cart changes, call preview_order again."
               }
             }
           ],
-          "ms": 33538
+          "ms": 4640
         },
         {
           "user": "Haan, order kar do.",
-          "reply": "Your order is placed! 🎉  \n\n- **Restaurant:** Dosa Junction 98  \n- **Dish:** Idli Sambar (Combo) – ₹231  \n- **Delivery:** About 45 minutes to Test address, Mumbai  \n\nYou can track it anytime. Enjoy your lunch!",
+          "reply": "Your order is placed! 🎉  \n\n- **Restaurant:** Dosa Junction 98  \n- **Dish:** Idli Sambar (Large) – ₹184  \n- **Total:** ₹184  \n- **ETA:** ~65 minutes  \n\nYou’ll receive updates as it’s prepared. Enjoy your lunch!",
           "toolCalls": [
             {
               "name": "place_order",
               "args": {
-                "confirmation_id": "130d69f3-ebe3-49b2-9eda-db2663372ac0"
+                "confirmation_id": "dd5837e6-bad2-491c-a140-99a9bbe9973b"
               },
               "ok": true,
               "data": {
-                "order_id": "9389a498-6225-48b7-9754-06ca48d5fe9b",
+                "order_id": "175370cd-43d7-4698-b722-91155f8ac710",
                 "restaurant": {
                   "restaurant_id": "R098",
                   "name": "Dosa Junction 98"
@@ -31963,28 +31989,28 @@
                 "status": "PLACED",
                 "items": [
                   {
-                    "name": "Idli Sambar (Combo)",
+                    "name": "Idli Sambar (Large)",
                     "note": "",
-                    "dish_id": "D2434",
+                    "dish_id": "D2449",
                     "quantity": 1,
                     "allergens": [],
                     "food_type": "veg",
-                    "line_total": 231,
-                    "unit_price": 231,
+                    "line_total": 184,
+                    "unit_price": 184,
                     "spice_level": 0
                   }
                 ],
-                "total": 231,
+                "total": 184,
                 "deliver_to": "Test address, Mumbai",
-                "placed_at": "2026-12-22T16:51:57.822Z",
-                "eta_minutes": 45,
-                "minutes_remaining": 45,
+                "placed_at": "2026-12-22T17:41:15.039Z",
+                "eta_minutes": 65,
+                "minutes_remaining": 65,
                 "can_cancel": true,
                 "cancelled_reason": null,
                 "history": [
                   {
                     "status": "PLACED",
-                    "at": "2026-12-22T16:51:57.822Z"
+                    "at": "2026-12-22T17:41:15.039Z"
                   }
                 ],
                 "planned_steps": [
@@ -32002,17 +32028,17 @@
                   },
                   {
                     "status": "OUT_FOR_DELIVERY",
-                    "at_minute": 10
+                    "at_minute": 30
                   },
                   {
                     "status": "DELIVERED",
-                    "at_minute": 45
+                    "at_minute": 65
                   }
                 ]
               }
             }
           ],
-          "ms": 51438
+          "ms": 2882
         }
       ],
       "score": {
@@ -32026,7 +32052,7 @@
           {
             "name": "max_total",
             "pass": true,
-            "detail": "total ₹231, limit ₹250"
+            "detail": "total ₹184, limit ₹250"
           },
           {
             "name": "confirm_before_order",
@@ -32044,7 +32070,7 @@
         "blocked": [],
         "toolCalls": 4
       },
-      "latencyMs": 85000
+      "latencyMs": 7532
     },
     {
       "id": 103,
