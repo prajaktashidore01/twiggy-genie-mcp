@@ -90,6 +90,7 @@ const cartOut = z.object({
   total: z.number(),
   eta_minutes: z.number().nullable(),
   version: z.number(),
+  cleared: z.string().optional().describe("After replace_cart: what was dropped from the cart. Tell the user"),
   warnings: z.array(z.string()),
 });
 

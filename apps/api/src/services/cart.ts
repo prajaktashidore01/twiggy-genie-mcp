@@ -29,6 +29,8 @@ export interface CartView {
   eta_minutes: number | null;
   version: number;
   warnings: string[];
+  /** After replace_cart: the dishes that were dropped, so the client can say so. */
+  cleared?: string;
 }
 
 /** Creates the cart if needed and locks its row, so changes to one user's cart run one at a time. */
@@ -114,6 +116,7 @@ export async function addToCart(db: Db, user: User, input: AddToCartInput, now =
   if (mode === "add" && input.quantity === 0) throw new AppError("BAD_QUANTITY", "Use a quantity of at least 1 to add a dish.");
 
   return db.tx(async (q) => {
+    let cleared: string | undefined;
     const [dish] = await q.query<Dish>("SELECT * FROM dishes WHERE id = $1", [input.dishId]);
     if (!dish) throw new AppError("DISH_NOT_FOUND", `No dish with id ${input.dishId}. Use a dish_id exactly as search_restaurants or get_menu returned it.`, 404);
     const cart = await ensureCart(q, user.id);
@@ -133,15 +136,17 @@ export async function addToCart(db: Db, user: User, input: AddToCartInput, now =
 
       if (cart.restaurant_id && cart.restaurant_id !== dish.restaurant_id) {
         const [{ count }] = await q.query<{ count: number }>("SELECT count(*)::int AS count FROM cart_items WHERE user_id = $1", [user.id]);
-        if (count > 0 && !input.replaceCart) {
+        if (count > 0) {
           const held = await q.query<{ name: string; quantity: number; restaurant: string }>(
             `SELECT d.name, ci.quantity, r.name AS restaurant FROM cart_items ci JOIN dishes d ON d.id = ci.dish_id
              JOIN restaurants r ON r.id = d.restaurant_id WHERE ci.user_id = $1 ORDER BY d.name`,
             [user.id],
           );
-          throw new AppError(
+          const contents = `${held.map((i) => `${i.quantity} x ${i.name}`).join(", ")} from ${held[0].restaurant}`;
+          if (input.replaceCart) cleared = contents;
+          else throw new AppError(
             "CART_HAS_OTHER_RESTAURANT",
-            `${dish.name} was NOT added. Your cart has ${held.map((i) => `${i.quantity} x ${i.name}`).join(", ")} from ${held[0].restaurant}, which is another restaurant, and a cart holds one restaurant. If the user wants food from both, finish this order first (preview, their yes, place_order), then start the next one: the cart is empty after an order. Only if they want to drop the current dishes, retry with replace_cart = true.`,
+            `${dish.name} was NOT added. Your cart has ${contents}, which is another restaurant, and a cart holds one restaurant. If the user wants food from both, finish this order first (preview, their yes, place_order), then start the next one: the cart is empty after an order. Only if they want to drop the current dishes, retry with replace_cart = true.`,
             409,
             { cart_restaurant_id: cart.restaurant_id },
           );
@@ -176,7 +181,8 @@ export async function addToCart(db: Db, user: User, input: AddToCartInput, now =
       user.id,
       count > 0 ? (removing ? cart.restaurant_id : dish.restaurant_id) : null,
     ]);
-    return viewCart(q, user, now);
+    const view = await viewCart(q, user, now);
+    return cleared ? { ...view, cleared } : view;
   });
 }
 

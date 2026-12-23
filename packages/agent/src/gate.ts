@@ -60,12 +60,32 @@ const KAR_DO = /(\S+)\s+(?:kar ?do|kar ?de|karo|kar dijiye|कर दो|कर 
 const KAR_DO_OK = /^(?:haan|han|ha|haa|ji|yes|ok|okay|order|orders|place|confirm|book|final|done|theek|thik|hai|h|please|plz|pls|bhai|yaar|ab|abhi|jaldi|toh|to|bas|isko|ise|ye|yeh|yahi|wahi|it|same|bilkul|हाँ|हां|हा|जी|ऑर्डर|आर्डर|प्लेस|कन्फर्म|कंफर्म|बुक|है|ठीक|प्लीज़|प्लीज|भाई|अब|अभी|जल्दी|तो|बस|इसको|इसे|ये|यह|यही|वही|बिल्कुल)$/;
 const asksForChange = (t: string) => [...t.matchAll(KAR_DO)].some((m) => !KAR_DO_OK.test(m[1].replace(/[.,!]+$/, "")));
 
+// Everything a plain yes is made of. A yes with any other word in it is about something else:
+// "theek hai, jo sabse sasta hai wahi" (fine, whichever is cheapest), "ok, masala dosa". A list
+// of bad words can never be complete, so the rule is the other way round: only known words pass.
+const YES_WORDS = new Set(
+  (
+    "yes yeah yep yup ya yea sure ok okay k confirm confirmed correct perfect great good nice fine cool awesome absolutely definitely course of go ahead for it that this place placing order orders my the a now please pls plz do sounds looks look all right alright i am m is s you can want agree accept to with amount total price bill thanks thank genie and let lets us have done final book buy proceed deliver send home so just really very works " +
+    "haan han ha haa ji bilkul theek thik thek hai h kar karo kardo karde karna do de dijiye daal dal bhej bhejo ho jaye jao chalega chalo mera meri ke liye bhai yaar abhi jaldi ab toh to bas isko ise ye yeh yahi wahi same ek dum mangwa mangao accha acha sahi " +
+    "हाँ हां हा जी ठीक है कर दो दीजिए दीजिये करो बिल्कुल चलेगा भेज भेजो प्लेस ऑर्डर आर्डर कन्फर्म कंफर्म बुक प्लीज़ प्लीज इसे इसको यह ये यही वही अब अभी जल्दी तो बस भाई मेरा मेरी यार धन्यवाद अमाउंट सही अच्छा"
+  ).split(" "),
+);
+
+/** Words of the message a plain yes doesn't contain. `ticketWords` are allowed: "yes, order the dosa". */
+function otherWords(text: string, ticketWords: Set<string>): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9\u0900-\u097F]+/)
+    .filter((w) => w && !YES_WORDS.has(w) && !ticketWords.has(w) && !/^\d{3,}$/.test(w)); // ₹342
+}
+
 /** True for a plain, unconditional yes like "yes", "Yes please, place it", "haan kar do", "हाँ कर दो". */
-export function isExplicitYes(text: string): boolean {
+export function isExplicitYes(text: string, ticketWords: Set<string> = new Set()): boolean {
   const t = text.trim().toLowerCase();
   if (!t || t.length > 80) return false;
-  if (NEGATIVE.test(t) || NEGATIVE_HI.test(t) || QUESTION.test(t) || asksForChange(t)) return false;
-  return AFFIRMATIVE.test(t) || AFFIRMATIVE_HI.test(t);
+  if (NEGATIVE.test(t) || NEGATIVE_HI.test(t) || QUESTION.test(t) || QUESTION.test(t.replace(/^(?:ok|okay|yes|sure|haan|han|ji)[\s,]+/, "")) || asksForChange(t)) return false;
+  if (!AFFIRMATIVE.test(t) && !AFFIRMATIVE_HI.test(t)) return false;
+  return otherWords(t, ticketWords).length === 0;
 }
 
 /** True when the user is asking to cancel, e.g. "cancel my order", "please cancel it". */
@@ -89,6 +109,8 @@ interface Preview {
   messageIndex: number;
   total?: number;
   group?: boolean;
+  /** Words of the dishes and restaurant on the ticket. */
+  words: Set<string>;
 }
 
 // A price limit the user states in the chat: "under 300", "within ₹250", "max 400",
@@ -136,9 +158,10 @@ export function lastPreview(messages: ModelMessage[]): Preview | null {
       const part = parts[j];
       // a group order's preview works the same way (preview_group_order)
       if (part.type !== "tool-result" || (part.toolName !== "preview_order" && part.toolName !== "preview_group_order")) continue;
-      const data = toolOutputValue(part.output) as { confirmation_id?: string; needs_acknowledgement?: string[]; total?: number } | undefined;
+      const data = toolOutputValue(part.output) as { confirmation_id?: string; needs_acknowledgement?: string[]; total?: number; items?: { name?: string }[]; restaurant?: { name?: string } } | undefined;
       if (data && typeof data === "object" && data.confirmation_id) {
-        return { confirmationId: data.confirmation_id, needsAck: data.needs_acknowledgement ?? [], messageIndex: i, total: data.total, group: part.toolName === "preview_group_order" };
+        const words = new Set([...(data.items ?? []).map((i) => i.name ?? ""), data.restaurant?.name ?? "", "from"].join(" ").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+        return { words, confirmationId: data.confirmation_id, needsAck: data.needs_acknowledgement ?? [], messageIndex: i, total: data.total, group: part.toolName === "preview_group_order" };
       }
     }
   }
@@ -157,7 +180,7 @@ export interface GateDecision {
  */
 function cartConflict(messages: ModelMessage[]): boolean {
   let conflict = false;
-  for (const m of messages.slice(messages.map((x) => x.role).lastIndexOf("user") + 1)) {
+  for (const m of messages.slice(messages.map(isUserMessage).lastIndexOf(true) + 1)) {
     if (m.role !== "tool") continue;
     for (const p of m.content as { type: string; toolName?: string; output?: unknown }[]) {
       if (p.type !== "tool-result" || p.toolName !== "add_to_cart") continue;
@@ -197,8 +220,8 @@ export function checkToolCall(name: string, args: Record<string, unknown>, messa
   }
   const yeses = messages
     .slice(preview.messageIndex + 1)
-    .filter((m) => m.role === "user" && isExplicitYes(messageText(m))).length;
-  if (!isExplicitYes(latestUser) || yeses === 0) {
+    .filter((m) => m.role === "user" && isExplicitYes(messageText(m), preview.words)).length;
+  if (!isExplicitYes(latestUser, preview.words) || yeses === 0) {
     return {
       allowed: false,
       code: "NEEDS_USER_YES",

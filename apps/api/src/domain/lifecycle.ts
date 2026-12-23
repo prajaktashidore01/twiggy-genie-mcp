@@ -40,9 +40,19 @@ export function statusAfter(elapsedMinutes: number, prepMinutes: number, travelM
   return current;
 }
 
-/** Simulated minutes elapsed between two real moments, given the simulator speed. */
-export function simulatedMinutes(placedAt: Date, now: Date, speed: number): number {
-  return ((now.getTime() - placedAt.getTime()) / 60000) * speed;
+/**
+ * Simulated minutes elapsed between two real moments, given the simulator speed.
+ *
+ * At demo speed (60x) cooking would start 2 real seconds after ordering, so nobody could ever
+ * cancel. `graceSeconds` is real time during which the clock runs slowly, stopping just short of
+ * PREPARING; after it, the clock runs at full speed.
+ */
+export function simulatedMinutes(placedAt: Date, now: Date, speed: number, graceSeconds = 0): number {
+  const seconds = (now.getTime() - placedAt.getTime()) / 1000;
+  const beforeCooking = ACCEPT_AFTER_MINUTES + 0.9;
+  if (graceSeconds <= 0 || (graceSeconds / 60) * speed <= beforeCooking) return (seconds / 60) * speed;
+  if (seconds <= graceSeconds) return (seconds / graceSeconds) * beforeCooking;
+  return beforeCooking + ((seconds - graceSeconds) / 60) * speed;
 }
 
 /** Statuses strictly after `from` up to and including `to`, in order (for event logs). */

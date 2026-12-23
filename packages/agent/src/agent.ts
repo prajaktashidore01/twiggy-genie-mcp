@@ -3,9 +3,11 @@
 // confirmation gate, plugged in as the agent's tool-approval policy. The web app streams
 // the events to the browser, and the eval script runs the same agent.
 import { isStepCount, ToolLoopAgent, type LanguageModel, type ModelMessage } from "ai";
-import { CHECK_NOTE, gateApproval, lastPreview, messageText, toolOutputValue } from "./gate";
+import { CHECK_NOTE, gateApproval, lastPreview, messageText, statedLimit, toolOutputValue } from "./gate";
 import { systemPrompt, type Moment, type PastOrder, type Profile } from "./prompt";
-import { connectTwiggy, summarizeOldResult, twiggyTools, type ToolResult } from "./tools";
+import { proseOnly, proseStream } from "./prose";
+import { peopleIn, ticketProblem, wronglyDenied, type TicketItem, type TicketProblem } from "./ticket";
+import { chatFacts, connectTwiggy, summarizeOldResult, twiggyTools, type ToolResult } from "./tools";
 
 export type ChatMessage = ModelMessage;
 
@@ -17,8 +19,8 @@ export type AgentEvent =
   | { type: "cart"; cart: Record<string, unknown> }
   | { type: "preview"; preview: Record<string, unknown> }
   | { type: "order"; order: Record<string, unknown> }
-  /** A check caught a problem and a correction pass follows: made-up prices (invented), or a confirmation about a dish not in the cart (invented empty). */
-  | { type: "check"; invented: number[] };
+  /** A check caught a problem and a correction pass follows: made-up prices (invented), or a confirmation about a dish not in the cart (invented empty). `reason` is a few words for the trace. */
+  | { type: "check"; invented: number[]; reason?: string };
 
 export interface TurnInput {
   /** Earlier messages (AI SDK model messages), as returned by the previous turn. */
@@ -140,10 +142,14 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const result: TurnResult = { history: messages, reply: "", toolCalls: [], usage: { promptTokens: 0, completionTokens: 0, llmCalls: 0 } };
   const fullResults = new Map<string, ToolResult>();
 
+  const said = messages.map((m, i) => ({ i, m })).filter(({ m }) => m.role === "user" && !messageText(m).startsWith(CHECK_NOTE));
+  const ticketAt = lastPreview(messages)?.messageIndex ?? -1;
+  const facts = chatFacts(said.map(({ m }) => messageText(m)), said.filter(({ i }) => i > ticketAt).map(({ m }) => messageText(m)));
+
   const agent = new ToolLoopAgent({
     model,
     instructions: systemPrompt(profile, orders, input.now, moment),
-    tools: twiggyTools(connection, (id, _name, r) => fullResults.set(id, r)),
+    tools: twiggyTools(connection, (id, _name, r) => fullResults.set(id, r), facts),
     // The confirmation gate decides, in code, whether each tool call may run.
     toolApproval: gateApproval,
     // One tool at a time, in the order the model asked: add_to_cart must finish before preview_order.
@@ -165,22 +171,26 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     let stepText = "";
     let turnText = "";
     let finishReason = "";
+    let clean = proseStream();
 
     for await (const part of stream.fullStream) {
       switch (part.type) {
         case "start-step":
           stepStarted = true;
           stepText = "";
+          clean = proseStream();
           break;
         case "text-delta": {
-          if (!part.text) break;
+          // Tool calls and JSON the model wrote as text never reach the user.
+          const text = clean(part.text);
+          if (!text || (!stepText && !text.trim())) break;
           // Text from separate model steps ("Let me look..." then "I found...") gets a paragraph break.
           if (stepStarted && streamedText) onEvent({ type: "text", delta: "\n\n" });
           stepStarted = false;
           streamedText = true;
-          stepText += part.text;
-          turnText += part.text;
-          onEvent({ type: "text", delta: part.text });
+          stepText += text;
+          turnText += text;
+          onEvent({ type: "text", delta: text });
           break;
         }
         case "tool-call": {
@@ -227,7 +237,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       }
     }
 
-    return { finishReason, stepText, turnText, responseMessages: await stream.responseMessages };
+    return { finishReason, stepText, turnText, responseMessages: proseOnly(await stream.responseMessages) };
   };
 
   try {
@@ -235,9 +245,24 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     result.history = [...messages, ...out.responseMessages];
     let corrected = false;
 
+    // "We don't have Prawn Curry" when it's sold here: search and answer again.
+    const denied = wronglyDenied(input.userText, out.turnText, moment?.dishes_here ?? []);
+    if (denied && out.finishReason !== "tool-calls" && !input.signal?.aborted) {
+      const note: ModelMessage = {
+        role: "user",
+        content:
+          `${CHECK_NOTE} You said ${denied} isn't available, but it is sold here. Call search_restaurants with query "${denied}" and no other filter, then act on the result as usual. ` +
+          `If it's over the user's usual budget, say by how much. Start with "Sorry, ${denied} is available." Don't place the order.`,
+      };
+      onEvent({ type: "check", invented: [], reason: `${denied} is on the menu here, checking again` });
+      out = await pass([...result.history, note]);
+      result.history = [...result.history, note, ...out.responseMessages];
+      corrected = true;
+    }
+
     // Grounding check: a price no tool returned means Genie made something up (it happens
     // with vague requests, before any search). One correction pass: search, then answer again.
-    if (out.finishReason !== "tool-calls" && !input.signal?.aborted) {
+    if (!corrected && out.finishReason !== "tool-calls" && !input.signal?.aborted) {
       const invented = ungroundedPrices(out.turnText, groundedPrices(result.history, profile, orders));
       if (invented.length) {
         const note: ModelMessage = {
@@ -272,13 +297,31 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         onEvent({ type: "check", invented: [] });
         out = await pass([...result.history, note]);
         result.history = [...result.history, note, ...out.responseMessages];
+        corrected = true;
       }
     }
 
+    if (out.finishReason !== "tool-calls") await previewIfMissing(connection, result, onEvent);
+
+    // The final ticket check (ticket.ts): right dish, right quantity, enough for everyone. One
+    // correction pass; if the ticket is still wrong, the user is told instead of left to notice.
+    let problem = checkTicket(input.userText, result, out.turnText);
+    if (problem && !corrected && out.finishReason !== "tool-calls" && !input.signal?.aborted) {
+      const note: ModelMessage = { role: "user", content: `${CHECK_NOTE} ${problem.fix} Start your answer with "Let me fix that." Don't place the order.` };
+      onEvent({ type: "check", invented: [], reason: "the ticket didn't match your request, fixing it" });
+      out = await pass([...result.history, note]);
+      result.history = [...result.history, note, ...out.responseMessages];
+      if (out.finishReason !== "tool-calls") await previewIfMissing(connection, result, onEvent);
+      problem = checkTicket(input.userText, result, out.turnText);
+    }
+
     const { finishReason, stepText } = out;
-    if (finishReason !== "tool-calls") await previewIfMissing(connection, result, onEvent);
-    // A substitute must be named as one: "no paneer pakora here, Kadai Paneer is the closest".
-    const disclosure = finishReason !== "tool-calls" ? substitutionNote(result.toolCalls, out.turnText) : null;
+    // Things the reply must say, added in code when Genie left them out: a substitute is named
+    // as one ("no paneer pakora here"), a cleared cart, a total over a limit or the budget.
+    const disclosure =
+      finishReason === "tool-calls"
+        ? null
+        : [problem ? `(Please check: ${problem.tell})` : null, substitutionNote(result.toolCalls, out.turnText), ...ticketNotes(result, out.turnText, input.userText)].filter(Boolean).join(" ") || null;
     if (disclosure) {
       onEvent({ type: "text", delta: `\n\n${disclosure}` });
       appendToLastAssistant(result.history, `\n\n${disclosure}`);
@@ -323,6 +366,71 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   } finally {
     await connection.close().catch(() => {});
   }
+}
+
+/** This turn's ticket, if it's still open: the last preview, unless an order was placed after it. */
+function openTicket(calls: TurnResult["toolCalls"]): Record<string, unknown> | null {
+  for (const c of [...calls].reverse()) {
+    if (!c.ok) continue;
+    if (c.name === "place_order") return null;
+    if (c.name === "preview_order") return c.data ?? null;
+  }
+  return null;
+}
+
+/** Every dish name Genie has seen in this chat (search results, menus, carts, previews). */
+function seenDishes(result: TurnResult): string[] {
+  const names = new Set<string>();
+  const walk = (value: unknown, key = "") => {
+    if (Array.isArray(value)) {
+      for (const v of value) {
+        if ((key === "dishes" || key === "matching_dishes" || key === "items") && v && typeof v === "object" && typeof (v as { name?: unknown }).name === "string") names.add((v as { name: string }).name);
+        else walk(v, key);
+      }
+      for (const v of value) if (v && typeof v === "object") walk(v);
+    } else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) walk(v, k);
+  };
+  for (const m of result.history) if (m.role === "tool" && Array.isArray(m.content)) for (const p of m.content) if (p.type === "tool-result") walk(toolOutputValue(p.output));
+  for (const c of result.toolCalls) walk(c.data ?? {});
+  return [...names];
+}
+
+function checkTicket(userText: string, result: TurnResult, replyText: string): TicketProblem | null {
+  const ticket = openTicket(result.toolCalls);
+  if (!ticket) return null;
+  const spelling = result.toolCalls.flatMap((c) => (c.data?.spelling_matched as { you_typed: string; searched_for: string }[] | undefined) ?? []);
+  return ticketProblem({ userText, items: (ticket.items ?? []) as TicketItem[], seenDishes: seenDishes(result), spelling, replyText });
+}
+
+// The user is replacing or rejecting what's in the cart, so clearing it needs no announcement.
+const REPLACES_CART = /\b(clear|replace|change|instead|another|different|else|cheaper|not|no|nahi|nahin|sasta|badlo|kuch aur|dusra|hatao)\b/i;
+
+// "Your order is placed", "Placing your order now", "order place ho gaya": claims only place_order can make true.
+const CLAIMS_ORDER = /\b(?:order (?:is|has been|was|got) (?:now )?(?:placed|confirmed)|(?:i'?ve|i have|i'?m|i am)? ?plac(?:ed|ing) (?:your|the|this) order|order (?:place|confirm) (?:ho gaya|ho raha|kar diya|kar raha|kar rahi))|(?:ऑर्डर|आर्डर) (?:प्लेस )?(?:हो गया|कर दिया)/i;
+
+/** Facts about this turn's ticket that the reply must mention; returns the ones it left out. */
+export function ticketNotes(result: Pick<TurnResult, "history" | "toolCalls">, replyText: string, userText: string): string[] {
+  const notes: string[] = [];
+  const did = (...names: string[]) => result.toolCalls.some((c) => c.ok && names.includes(c.name));
+  if (CLAIMS_ORDER.test(replyText) && !did("place_order", "track_order", "cancel_order")) {
+    notes.push('(To be clear: nothing has been ordered yet. Say "yes" to place it.)');
+  }
+  const cleared = result.toolCalls.map((c) => (c.ok && c.name === "add_to_cart" ? (c.data?.cleared as string | undefined) : undefined)).find(Boolean);
+  if (cleared && !REPLACES_CART.test(userText) && !/\b(clear|remov|replac|emptied)/i.test(replyText)) notes.push(`(I cleared ${cleared} from your cart first, because a cart holds one restaurant.)`);
+
+  const ticket = openTicket(result.toolCalls);
+  const total = Number(ticket?.total);
+  if (!ticket || !total) return notes;
+  const plain = replyText.replace(/(\d),(?=\d{3})/g, "$1");
+  const limit = statedLimit(result.history);
+  if (limit !== null && total > limit && !(plain.includes(String(limit)) && /over|above|more than|exceed|limit|zyada|upar/i.test(plain))) {
+    notes.push(`(Heads up: ₹${total} is ₹${total - limit} over the ₹${limit} limit you gave.)`);
+  }
+  const budget = Number(ticket.budget);
+  if (ticket.over_budget === true && budget && !/budget|बजट/i.test(replyText)) notes.push(`(Heads up: ₹${total} is ₹${total - budget} over your ₹${budget} budget.)`);
+  const amounts = rupeeAmounts(replyText);
+  if (amounts.length && !amounts.includes(total)) notes.push(`(The total on the ticket is ₹${total}.)`);
+  return notes;
 }
 
 const QUERY_STOPWORDS = new Set(["the", "and", "with", "some", "something", "food", "dish", "order", "for", "want", "please", "veg", "vegetarian", "jain", "spicy", "mild", "light", "cheap", "quick", "good", "nice", "best", "lunch", "dinner", "breakfast", "snack", "snacks"]);
@@ -389,6 +497,11 @@ export function groundedPrices(history: ModelMessage[], profile: { budget?: numb
       values.add(v);
       if (v >= 50) limits.add(v); // "for 2" and "in 30 minutes" are not price limits
     }
+  }
+  // "₹1,000 for 4 people" is ₹250 each: a share of the user's own limit is real too.
+  const userTexts = history.filter((m) => m.role === "user" && !messageText(m).startsWith(CHECK_NOTE)).map(messageText);
+  for (const people of new Set(userTexts.map(peopleIn))) {
+    if (people) for (const limit of [...limits, ...(profile.budget ? [profile.budget] : [])]) values.add(Math.round(limit / people));
   }
   collect(orders);
   if (profile.budget) {

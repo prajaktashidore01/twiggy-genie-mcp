@@ -78,7 +78,7 @@ cd twiggy-genie-mcp
 npm install
 npm run seed               # loads data/twiggy_genie_v1 (120 restaurants, 3,000 dishes)
 npm run dev                # API + MCP on http://localhost:4000
-npm test                   # 225 tests, plus one that needs a real Postgres (TEST_DATABASE_URL): agent gate and loop, guardrails, REST, MCP, the 15 traps, fuzzy search, feedback, eval scoring
+npm test                   # 247 tests, plus one that needs a real Postgres (TEST_DATABASE_URL): agent gate and loop, guardrails, REST, MCP, the 15 traps, fuzzy search, feedback, eval scoring
 ```
 
 Genie (the web chat) in a second terminal:
@@ -172,12 +172,13 @@ Group orders add four more tools on top of the required eight: `start_group_orde
 - **Confirmation:** `place_order` takes no items or prices, only a confirmation id from `preview_order`, bound to the user and the cart version, single use, locked with `SELECT ... FOR UPDATE` so two racing calls can't both succeed.
 - **Nothing invented:** when a search finds nothing, the server's reply says so and tells the model not to name anything it hasn't seen in a tool result; an unknown dish id is refused (`DISH_NOT_FOUND`) with where real ids come from. The evals fail any conversation that uses a made-up id or lists a restaurant that doesn't exist.
 
-Genie adds six rules of its own in code (`packages/agent`), on top of the server's:
+Genie adds seven rules of its own in code (`packages/agent`), on top of the server's:
 
 - **Price limits said in the chat:** "under 300", "within ₹450", "250 tak", "300 ke andar", "350 से कम" (not "under 30 minutes"). The server only knows the profile budget, so Genie's gate refuses `place_order` above a limit the user stated unless Genie told them how much over it is and they still said yes.
 - **A yes only counts after a preview:** the latest message must be an explicit yes (English, Hinglish or Hindi) given after the latest preview, for that preview's confirmation id; two separate yeses above ₹2,000.
 - **Preview safety net:** if a turn changed the cart but the model forgot `preview_order` before asking "Shall I place it?", the agent makes the preview itself, so the user always sees a real ticket. Nothing is ordered without the yes.
 - **Grounding check:** every ₹ amount in Genie's reply must come from a tool result, a past order, the budget or the user's own words (or be a quantity or a gap to a limit). If the model offers food it never searched for, the agent runs one correction pass in the same turn: search, then answer with real options. The trace shows "Checked Genie's answer".
+- **The ticket matches the request:** before the turn ends, `ticket.ts` compares the ticket with the user's message, without a model: the right dish (typos included), the exact quantity ("make it two"), enough for everyone ("for 4"), nothing they asked to remove. A mismatch gets one correction pass; if it's still wrong, the reply says so. A cleared cart, or a total over a stated limit or the budget, is always mentioned, by code if Genie forgets. A reply that says an order was placed when none was is corrected the same way.
 - **Substitutes are named:** search reports `exact_matches`; when nothing has every word of what the user asked for ("paneer pakora") and Genie picks a partial match, the reply must say so. If it doesn't, the agent adds the sentence itself: "There's no paneer pakora on the menu here, so Kadai Paneer is the closest match."
 - **The cart matches the question:** if Genie asks "Shall I place it?" without previewing that turn, the agent looks at the real cart; when it's empty or its total isn't the price Genie quoted, one correction pass puts the described dish in the cart and previews it.
 
@@ -193,7 +194,7 @@ All under `/api`, bearer token unless noted: `POST /auth/signup`, `POST /auth/lo
 
 ## Order simulator
 
-Status follows PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED, timed from the order's prep and travel minutes. `SIM_SPEED=60` runs one simulated minute per real second so a demo order arrives in under a minute. The status is computed from timestamps, so orders catch up correctly even if the server slept.
+Status follows PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED, timed from the order's prep and travel minutes. `SIM_SPEED=60` runs one simulated minute per real second so a demo order arrives in about a minute; `CANCEL_GRACE_SECONDS=20` holds back cooking for 20 real seconds, so a person has time to cancel. The status is computed from timestamps, so orders catch up correctly even if the server slept.
 
 ## ETA
 
@@ -298,6 +299,8 @@ Each run starts its own API with a fresh in-memory database and the real dataset
 Two checks run on every intent, whatever its `expect` says: diet and allergens, and **nothing invented** (every dish id Genie uses and every restaurant it lists in a table must exist in the dataset). When an intent asks for food, it passes only if an order was placed, unless the dataset proves no dish fits (right city, open, diet, allergies, the kind of food asked for, the price limit): then saying "nothing fits" is the right answer. The dataset's 40 intents reuse 7 requests across different cities and profiles, so the same words can have different right answers: a nut-free dessert under ₹150 exists in Bengaluru but not in Mumbai.
 
 The published run used gpt-oss-120b (the same model as live Genie) on Cerebras through `EVAL_LLM_*`, because a full run needs about 350 model calls and the free Groq tier allows 100 a day.
+
+**Messy chats.** Each intent starts with an empty cart and makes one request; real chats don't. `npm run chats` plays 30 longer conversations: leftover carts, changes of mind, typos, "2 kar do", "sasta kar do", questions that aren't a yes, Hindi, allergy pressure, group sizes, cancelling. After every reply it checks that the ticket is what was just asked for and matches the cart, that nothing was ordered without a clear yes, that no dish breaks the diet or allergies, and that no price or restaurant is made up, no cart is cleared silently and no internal code is shown. Problems are *serious* (wrong food, money or trust) or *minor*. The report, with full conversations of every failure, is `evals/results/chats.md`. The first run was 21 of 30 clean with 2 serious problems; after the fixes, 28 clean, 2 minor, 0 serious.
 
 **Feedback loop: bad answers become tests.** Every Genie reply has 👍/👎; a 👎 can carry a short note ("it went over my limit"). Votes are stored per reply (`POST /api/feedback`, one vote per reply, changeable), and `GET /api/feedback/stats` gives counts only: helpful rate overall and for the last 7 days, and which tools appear most in 👎 turns. Then:
 

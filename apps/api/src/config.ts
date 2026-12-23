@@ -54,5 +54,7 @@ export const config = {
   enforceOpenHours: (process.env.ENFORCE_OPEN_HOURS ?? "false") === "true",
   // Order simulator: 1 = real time; 60 = one real second is one simulated minute
   simSpeed: num("SIM_SPEED", 60),
+  // Real seconds in which an order can still be cancelled, however fast the simulator runs.
+  cancelGraceSeconds: num("CANCEL_GRACE_SECONDS", 20),
   simTickMs: num("SIM_TICK_MS", 2000),
 };

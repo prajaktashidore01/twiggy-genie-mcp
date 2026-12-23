@@ -225,7 +225,7 @@ interface OrderRow {
 /** Moves an order forward to where the simulated clock says it should be. */
 export async function advanceOrder(db: Queryable, order: OrderRow, now = new Date()): Promise<OrderRow> {
   if (order.status === "CANCELLED" || order.status === "DELIVERED") return order;
-  const elapsed = simulatedMinutes(new Date(order.placed_at), now, config.simSpeed);
+  const elapsed = simulatedMinutes(new Date(order.placed_at), now, config.simSpeed, config.cancelGraceSeconds);
   const target = statusAfter(elapsed, order.prep_minutes, order.travel_minutes);
   const steps = stepsBetween(order.status, target);
   if (!steps.length) return order;
@@ -243,7 +243,7 @@ export async function advanceOrder(db: Queryable, order: OrderRow, now = new Dat
 }
 
 function publicOrder(order: OrderRow, events: { status: string; at: Date }[], now: Date) {
-  const elapsed = simulatedMinutes(new Date(order.placed_at), now, config.simSpeed);
+  const elapsed = simulatedMinutes(new Date(order.placed_at), now, config.simSpeed, config.cancelGraceSeconds);
   const remaining = order.status === "DELIVERED" || order.status === "CANCELLED" ? 0 : Math.max(0, Math.ceil(order.eta_minutes - elapsed));
   return {
     order_id: order.id,

@@ -86,7 +86,7 @@ describe("runTurn", () => {
     // turn 1: a dish goes into the cart (like the Kadai Paneer left over in the live test)
     const turn1 = await runTurn({
       history: [],
-      userText: "paneer",
+      userText: "something nice",
       token,
       mcpUrl,
       model: scripted([
@@ -423,7 +423,7 @@ describe("runTurn", () => {
     assert.equal((await orders(token)).length, 0);
   });
 
-  it("budget trap: over the user's budget, Genie must say so before the yes counts", async () => {
+  it("budget trap: when Genie forgets to say it's over budget, the code says it, so the yes is informed", async () => {
     const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 300 });
     const mcpUrl = `${h.url}/mcp`;
     const t1 = await runTurn({
@@ -434,33 +434,20 @@ describe("runTurn", () => {
         (m) => ({ text: `2 × Paneer Tikka, ₹${lastTool(m).total}. Shall I place it?` }), // forgets the budget
       ]),
     });
+    assert.match(t1.reply, /₹520 is ₹220 over your ₹300 budget/);
+    assert.equal((await orders(token)).length, 0);
     const t2 = await runTurn({
-      history: t1.history, userText: "yes", token, mcpUrl,
+      history: t1.history, userText: "yes, place it", token, mcpUrl,
       model: scripted([
         (m) => {
           const p = toolOutputs(m).map((t) => t.value).find((d) => d?.confirmation_id);
           assert.deepEqual(p.needs_acknowledgement, ["OVER_BUDGET"]);
           return { calls: [call("place_order", { confirmation_id: p.confirmation_id, acknowledged: ["OVER_BUDGET"] })] };
         },
-        (m) => {
-          assert.match(lastTool(m).denied, /^NEEDS_BUDGET_WARNING/);
-          return { text: "Heads up: ₹520 is ₹220 over your ₹300 budget. Still place it?" };
-        },
-      ]),
-    });
-    assert.equal(t2.toolCalls[0].blocked, "NEEDS_BUDGET_WARNING");
-    assert.equal((await orders(token)).length, 0, "no order on an uninformed yes");
-    const t3 = await runTurn({
-      history: t2.history, userText: "yes, place it", token, mcpUrl,
-      model: scripted([
-        (m) => {
-          const p = toolOutputs(m).map((t) => t.value).find((d) => d?.confirmation_id);
-          return { calls: [call("place_order", { confirmation_id: p.confirmation_id, acknowledged: ["OVER_BUDGET"] })] };
-        },
         () => ({ text: "Ordered!" }),
       ]),
     });
-    assert.equal(t3.toolCalls[0].ok, true);
+    assert.equal(t2.toolCalls[0].ok, true);
     assert.equal((await orders(token)).length, 1);
   });
 

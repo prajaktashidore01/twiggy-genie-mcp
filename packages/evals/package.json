@@ -7,7 +7,8 @@
     "evals": "tsx src/run.ts",
     "test": "node --import tsx --test --test-concurrency=1 --test-reporter=spec test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "traps": "tsx src/traps.ts"
+    "traps": "tsx src/traps.ts",
+    "chats": "tsx src/chats.ts"
   },
   "dependencies": {
     "@twiggy/agent": "*",

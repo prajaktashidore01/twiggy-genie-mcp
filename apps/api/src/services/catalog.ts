@@ -32,7 +32,7 @@ const STOPWORDS = new Set([
   "a", "an", "the", "some", "something", "anything", "food", "dish", "dishes", "meal", "order", "me", "for", "with",
   "and", "or", "i", "am", "want", "get", "please", "near", "under", "below", "in", "of", "to", "from", "my",
   "veg", "vegetarian", "nonveg", "non", "jain", "eggetarian", "spicy", "mild", "hot", "light", "heavy", "cheap",
-  "quick", "fast", "good", "nice", "tasty", "best", "lunch", "dinner", "breakfast", "snack", "two", "one", "free",
+  "quick", "fast", "good", "nice", "tasty", "best", "lunch", "dinner", "breakfast", "meals", "evening", "night", "movie", "party", "people", "everyone", "office", "item", "items", "option", "options", "two", "one", "free",
 ]);
 
 /** The word starts a word of the text: "noodle" finds "noodles", but "ice" doesn't find "rice". */
@@ -47,6 +47,7 @@ function tokens(value: string): string[] {
   return value
     .toLowerCase()
     .split(/[^a-z0-9]+/)
+    .map((t) => (/^snacks?$/.test(t) ? "street" : t)) // "snacks" are the Street Food places
     .filter((t) => t.length > 1 && !STOPWORDS.has(t));
 }
 
@@ -146,8 +147,8 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
   // A dish that itself has every query word ("paneer pakora" in its name, cuisine or category),
   // as opposed to a partial match ("Kadai Paneer" for "paneer pakora").
   // Searching for a restaurant by name ("Masala Cafe 68") is an exact match for its dishes too.
-  const exact = (dish: Dish, restaurantName: string) =>
-    queryTokens.every((t) => hasWord(`${dish.name} ${dish.cuisine} ${dish.category}`.toLowerCase(), t)) ||
+  const exact = (dish: Dish, restaurantName: string, cuisines: string[]) =>
+    queryTokens.every((t) => hasWord(`${dish.name} ${dish.cuisine} ${dish.category}`.toLowerCase(), t) || (!foodWords.has(t) && hasWord(cuisines.join(" ").toLowerCase(), t))) ||
     namesRestaurant(restaurantName);
   let exactMatches = 0;
   const cuisine = filters.cuisine?.trim().toLowerCase();
@@ -185,7 +186,7 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
       matching.splice(0, matching.length, ...quick);
     }
     if (!matching.length) continue;
-    exactMatches += matching.filter((d) => exact(d, restaurant.name)).length;
+    exactMatches += matching.filter((d) => exact(d, restaurant.name, restaurant.cuisines)).length;
 
     // The restaurant's ETA is worked out from the dishes that are actually shown.
     const prep = median(matching.map((d) => d.prep_minutes));
@@ -265,6 +266,19 @@ async function explainEmpty(db: Db, user: User, filters: SearchFilters, now: Dat
       : "Nothing matches, even with one filter dropped. Tell the user plainly that nothing fits and ask what to change. Don't name any restaurant or dish that hasn't appeared in a tool result.",
     try_without: tryWithout,
   };
+}
+
+/**
+ * The kinds of dishes this user can order in their city right now ("Masala Dosa", not each size),
+ * so Genie suggests food that exists instead of guessing (kulfi, phulka).
+ */
+export async function dishesHere(db: Db, user: User, now = new Date()): Promise<string[]> {
+  const city = user.city.trim();
+  if (!city) return [];
+  const restaurants = await db.query<Restaurant>("SELECT * FROM restaurants WHERE lower(city) = lower($1)", [canonicalCity(city)]);
+  const open = restaurants.filter((r) => openState(r, now).open).map((r) => r.id);
+  const dishes = await db.query<Dish>("SELECT * FROM dishes WHERE restaurant_id = ANY($1::text[])", [open]);
+  return [...new Set(dishes.filter((d) => checkDish(d, user).allowed).map((d) => d.name.replace(/\s*\([^)]*\)/g, "").trim()))].sort().slice(0, 60);
 }
 
 export async function getRestaurant(db: Db, restaurantId: string): Promise<Restaurant> {

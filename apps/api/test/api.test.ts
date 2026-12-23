@@ -281,7 +281,9 @@ describe("order lifecycle and isolation", () => {
     const user = await getUser(h.db, verifyToken(token));
     const order = await placeOne(token);
     const placedAt = new Date(order.placed_at).getTime();
-    const later = (simMinutes: number) => new Date(placedAt + (simMinutes / config.simSpeed) * 60000);
+    // the simulator's clock: slow until 1.9 min (time to cancel), then simSpeed
+    const grace = config.cancelGraceSeconds * 1000;
+    const later = (m: number) => new Date(placedAt + (m <= 1.9 ? (m / 1.9) * grace : grace + ((m - 1.9) / config.simSpeed) * 60000));
 
     assert.equal((await getOrder(h.db, user, order.order_id, later(1.5))).status, "ACCEPTED");
     assert.equal((await getOrder(h.db, user, order.order_id, later(5))).status, "PREPARING");
@@ -298,7 +300,7 @@ describe("order lifecycle and isolation", () => {
     assert.equal(cancelled.body.status, "CANCELLED");
 
     const second = await placeOne(token);
-    const late = new Date(new Date(second.placed_at).getTime() + (10 / config.simSpeed) * 60000);
+    const late = new Date(new Date(second.placed_at).getTime() + (10 / config.simSpeed) * 60000 + config.cancelGraceSeconds * 1000);
     await assert.rejects(cancelOrder(h.db, user, second.order_id, "too late", late), /can no longer be cancelled/);
   });
 

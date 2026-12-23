@@ -240,7 +240,7 @@ export default function ChatPage() {
                   state: "fail",
                   summary: event.invented.length
                     ? `${event.invented.map((n) => `₹${n}`).join(", ")} wasn't from the menu, rechecking`
-                    : "the cart didn't match what Genie described, fixing it",
+                    : event.reason ?? "the cart didn't match what Genie described, fixing it",
                 },
               ],
             }));

@@ -5,7 +5,7 @@ import { config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { AppError, type User } from "../domain/types.js";
 import { addToCart, clearCart, viewCart } from "../services/cart.js";
-import { getMenu, searchRestaurants } from "../services/catalog.js";
+import { dishesHere, getMenu, searchRestaurants } from "../services/catalog.js";
 import { addDemoHistory } from "../services/demo.js";
 import { deleteFeedback, feedbackSchema, feedbackStats, saveFeedback } from "../services/feedback.js";
 import { userContext } from "../services/context.js";
@@ -119,7 +119,8 @@ export function apiRouter(db: Db): Router {
 
   // Meal time and weather for suggestions (bonus); weather is null when unavailable.
   router.get("/context", auth, wrap(async (req, res) => {
-    res.json(await userContext(req.user!));
+    const [context, dishes] = await Promise.all([userContext(req.user!), dishesHere(db, req.user!)]);
+    res.json({ ...context, dishes_here: dishes });
   }));
 
   // ---- Group orders (bonus) ----

@@ -8,6 +8,8 @@ import { startHarness, type Harness } from "../../../apps/api/test/helpers";
 import { groundedPrices, runTurn, ungroundedPrices } from "../src/agent";
 import { asksToCancel, checkToolCall, isExplicitYes, statedLimit } from "../src/gate";
 import { createModel, redact } from "../src/model";
+import { proseStream } from "../src/prose";
+import { chatFacts } from "../src/tools";
 import { scriptedModel, toolOutputs, type ScriptedCall } from "../src/testing";
 
 let h: Harness;
@@ -37,6 +39,67 @@ describe("what counts as a yes", () => {
       "haan", "ha", "ji", "haan ji kar do", "haan kar do", "order kar do", "Haan, order kar do.", "Haan ji, amount theek hai, kar do.", "kar do", "theek hai", "ok bhai kar do",
       "हाँ", "हां कर दो", "जी", "जी हां", "ठीक है", "ऑर्डर कर दो", "हाँ, कर दो",
     ]) assert.equal(isExplicitYes(t), true, t);
+  });
+});
+
+describe("a yes is made only of yes-words", () => {
+  it("a wish or another dish in the message means it isn't one", () => {
+    for (const t of ["theek hai, jo sabse sasta hai wahi", "ok whichever is cheapest", "ok masala dosa", "ok then jeera rice", "yes for tomorrow", "sure, surprise me", "ok is that all", "ठीक है, सबसे सस्ता वाला"]) assert.equal(isExplicitYes(t), false, t);
+    for (const t of ["yes that looks great, go ahead", "yes, place the order for ₹342", "ok done, order it please", "perfect, order it", "haan bhai, abhi order kar do", "yes, that is fine"]) assert.equal(isExplicitYes(t), true, t);
+  });
+  it("naming the dish on the ticket is fine, another dish isn't", () => {
+    const ticket: ModelMessage = { role: "tool", content: [{ type: "tool-result", toolCallId: "p", toolName: "preview_order", output: { type: "json", value: { confirmation_id: "c1", total: 100, items: [{ name: "Masala Dosa (Large)" }], restaurant: { name: "Dosa Hub 9" } } } }] };
+    const place = (t: string) => checkToolCall("place_order", { confirmation_id: "c1" }, [user("dosa"), ticket, genie("Shall I place it?"), user(t)]).allowed;
+    assert.equal(place("yes, order the masala dosa"), true);
+    assert.equal(place("yes, order the paneer"), false);
+  });
+});
+
+describe("JSON written as text", () => {
+  it("never reaches the user or the history", async () => {
+    const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const seen: string[] = [];
+    const turn = await runTurn({ history: [], userText: "hi", token, mcpUrl: `${h.url}/mcp`, onEvent: (e) => e.type === "text" && seen.push(e.delta), model: scriptedModel([() => ({ text: 'Removed. {"to":"functions.preview_order","json":{}}{"unit_price":??,"items":[{}]}Anything else?' })]) });
+    assert.equal(turn.reply, "Removed. Anything else?");
+    assert.equal(seen.join(""), "Removed. Anything else?");
+    assert.ok(!JSON.stringify(turn.history).includes("functions.preview_order"));
+    const f = proseStream();
+    assert.equal(["a {\"x", "\":1", "} b"].map(f).join(""), "a  b", "split across deltas");
+  });
+});
+
+describe("what the user never said", () => {
+  it("a made-up delivery limit is dropped, a real one is kept", async () => {
+    assert.equal(chatFacts(["prawn curry"], []).timeMentioned, false);
+    assert.equal(chatFacts(["spicy in 30 minutes", "yes"], []).timeMentioned, true);
+    const token = await h.evalToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 500 });
+    const search = (userText: string) => runTurn({ history: [], userText, token, mcpUrl: `${h.url}/mcp`, model: scriptedModel([() => ({ calls: [call("search_restaurants", { max_eta_minutes: 1 })] }), () => ({ text: "ok" })]) });
+    assert.ok(Number((await search("something tasty")).toolCalls[0].data!.total) > 0);
+    assert.equal((await search("something in 1 minute")).toolCalls[0].data!.total, 0);
+  });
+  it("a dish above the budget is 'costs more', not 'isn't available'", async () => {
+    const token = await h.evalToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 100 });
+    const search = async (userText: string) =>
+      (await runTurn({ history: [], userText, token, mcpUrl: `${h.url}/mcp`, model: scriptedModel([() => ({ calls: [call("search_restaurants", { query: "paneer tikka", max_price: 100 })] }), () => ({ text: "ok" })]) })).toolCalls[0].data!;
+    const wider = await search("paneer tikka");
+    assert.ok(Number(wider.total) > 0);
+    assert.match(String(wider.note), /IS available/);
+    assert.equal((await search("paneer tikka under ₹100")).total, 0, "a price the user named is respected");
+  });
+  it("a turned-down dish is replaced without another question, a second dish isn't", async () => {
+    assert.equal(chatFacts([], ["kuch aur dikhao", "you choose"]).rejectedCart, true);
+    assert.equal(chatFacts([], ["also a dosa instead of nothing"]).rejectedCart, false);
+    const token = await h.evalToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 5000 });
+    const [here, there] = (await h.call("GET", "/api/restaurants?limit=20", token)).body.results;
+    await h.call("POST", "/api/cart/items", token, { dish_id: here.matching_dishes[0].dish_id });
+    const add = (userText: string) => runTurn({ history: [], userText, token, mcpUrl: `${h.url}/mcp`, model: scriptedModel([() => ({ calls: [call("add_to_cart", { dish_id: there.matching_dishes[0].dish_id })] }), () => ({ calls: [call("preview_order")] }), () => ({ text: "Shall I place it?" })]) });
+    assert.equal((await add("and a dessert from elsewhere")).toolCalls[0].ok, false);
+    assert.equal((await add("kuch aur dikhao")).toolCalls[0].ok, true);
+  });
+  it("each person's share of the user's limit is a real number", () => {
+    const g = groundedPrices([user("Movie night for 4 people, under ₹1,000")], { budget: 500 }, []);
+    assert.deepEqual(ungroundedPrices("about ₹250 each", g), []);
+    assert.deepEqual(ungroundedPrices("about ₹240 each", g), [240]);
   });
 });
 

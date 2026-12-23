@@ -341,6 +341,7 @@ export async function startLocalApi(): Promise<{ url: string; stop(): Promise<vo
   const { loadDataset, seedDatabase } = await import("../../../apps/api/src/seed/seed.js");
   const { createApp } = await import("../../../apps/api/src/app.js");
   const { config } = await import("../../../apps/api/src/config.js");
+  config.simSpeed = 1; // the evals' own pacing pauses must not make orders "arrive" mid-conversation
   config.weatherEnabled = false; // reproducible runs: the same suggestions whatever the weather
   const db = await openDb({ memory: true });
   await seedDatabase(db, await loadDataset(DATA_DIR));
@@ -389,8 +390,8 @@ function rebuildReport(): void {
   console.log(`${summaryTable(s)}\n\nRebuilt latest.md and the README results from latest.json (no model calls).`);
 }
 
-async function main() {
-  if (process.argv.includes("--report") || process.env.EVAL_REPORT === "1") return rebuildReport();
+/** The model the evals run on (EVAL_LLM_*, or the live LLM_* settings), paced and metered. Also used by chats.ts. */
+export function evalModel() {
   for (const file of [resolve(ROOT, "apps/web/.env.local"), resolve(ROOT, ".env")]) {
     if (existsSync(file)) process.loadEnvFile(file);
   }
@@ -438,6 +439,12 @@ async function main() {
   const pacer = pacing(tpm, log, Number(arg("rpm") ?? 8));
   const model = createModel(config, combineHooks(pacer, metering(usage)));
   const models = [config.model, ...(config.fallbackModels ?? []), config.backup ? `backup ${config.backup.model}` : ""].filter(Boolean).join(", ");
+  return { model, models, pacer, usage, tpm, log };
+}
+
+async function main() {
+  if (process.argv.includes("--report") || process.env.EVAL_REPORT === "1") return rebuildReport();
+  const { model, models, pacer, usage, tpm, log } = evalModel();
 
   // --hinglish (or EVAL_HINGLISH=1) adds the 5 Hinglish intents (101-105); --ids 101,102 picks them.
   const hinglish = process.argv.includes("--hinglish") || process.env.EVAL_HINGLISH === "1" || /\b10[1-5]\b/.test(String(arg("ids") ?? process.env.EVAL_IDS ?? ""));

@@ -67,12 +67,30 @@ export async function connectTwiggy(mcpUrl: string, token: string): Promise<Twig
   };
 }
 
+/** What the user has said, read in code, for the two rules in execute() below. */
+export interface ChatFacts {
+  timeMentioned?: boolean;
+  moneyMentioned?: boolean;
+  rejectedCart?: boolean;
+}
+
+const TIME = /\b(min|mins|minute|minutes|hour|hours|hr|quick|quickly|fast|fastest|asap|soon|urgent|jaldi|turant|ghante|time)\b|मिनट|जल्दी|घंटे/i;
+const MONEY = /₹|\brs\b|rupee|\d{3,}|\b(under|below|within|cheap\w*|budget|sasta|tak|kam)\b|सस्ता|तक|कम|बजट/i;
+const REJECTS = /\b(something else|anything else|kuch aur|koi aur|instead|actually|not (?:this|that)|don'?t want|cheaper|sasta|clear|replace|change|switch|badlo|nahi chahiye)\b|कुछ और|सस्ता|बदल/i;
+const ALSO = /\b(also|too|both|bhi|saath)\b|भी/i;
+
+/** `texts`: the user's messages, oldest first. `sinceTicket`: only those after the last ticket. */
+export function chatFacts(texts: string[], sinceTicket: string[]): ChatFacts {
+  const recent = sinceTicket.join(" \n ");
+  return { timeMentioned: texts.some((t) => TIME.test(t)), moneyMentioned: texts.some((t) => MONEY.test(t)), rejectedCart: REJECTS.test(recent) && !ALSO.test(recent) };
+}
+
 /**
  * The MCP tools as AI SDK tools. Each call goes to the server as this user; the full result
  * is handed to `onResult` (for the cart panel, ticket and order card) and the model gets a
  * slimmed version. Previews (preview_order, preview_group_order) stay whole: the gate reads their confirmation id.
  */
-export function twiggyTools(connection: TwiggyConnection, onResult: (toolCallId: string, name: string, result: ToolResult) => void): ToolSet {
+export function twiggyTools(connection: TwiggyConnection, onResult: (toolCallId: string, name: string, result: ToolResult) => void, chat: ChatFacts = {}): ToolSet {
   return Object.fromEntries(
     connection.definitions.map((def) => [
       def.name,
@@ -82,7 +100,23 @@ export function twiggyTools(connection: TwiggyConnection, onResult: (toolCallId:
         execute: async (args: unknown, { toolCallId }: { toolCallId: string }) => {
           // Models sometimes send null for an optional filter: leave it out instead.
           const clean = Object.fromEntries(Object.entries((args ?? {}) as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined));
-          const result = await connection.call(def.name, clean);
+          // A delivery-time limit the user never mentioned hides food for no reason: drop it.
+          if (def.name === "search_restaurants" && chat.timeMentioned === false) delete clean.max_eta_minutes;
+          let result = await connection.call(def.name, clean);
+          // Genie often searches within the profile budget by itself. If that finds nothing, the dish
+          // may exist and just cost more: "not available" would be untrue, so look again without it.
+          if (def.name === "search_restaurants" && result.ok && result.data.total === 0 && clean.max_price !== undefined && chat.moneyMentioned === false) {
+            const { max_price, ...rest } = clean;
+            const wider = await connection.call(def.name, rest);
+            if (wider.ok && Number(wider.data.total) > 0) {
+              const note = `Nothing here costs ₹${max_price} or less, but it IS available: these results cost more. The user named no price, so say what it costs and that it's over their usual budget. Never say it isn't available.`;
+              result = { ok: true, data: { ...wider.data, note: [note, wider.data.note].filter(Boolean).join(" ") } };
+            }
+          }
+          // The user turned down what's in the cart ("kuch aur dikhao"), so it doesn't need another question.
+          if (def.name === "add_to_cart" && chat.rejectedCart && (result.data.error as { code?: string } | undefined)?.code === "CART_HAS_OTHER_RESTAURANT") {
+            result = await connection.call(def.name, { ...clean, replace_cart: true });
+          }
           onResult(toolCallId, def.name, result);
           return def.name === "preview_order" || def.name === "preview_group_order" ? result.data : compactForModel(def.name, result.data);
         },

@@ -1,5 +1,7 @@
+export { groundedPrices, ungroundedPrices, ticketNotes } from "./agent";
+export { ticketProblem, peopleIn, exactQuantityIn, type TicketItem, type TicketProblem } from "./ticket";
 export { runTurn, trimHistory, shortenEarlierTurns, type AgentEvent, type ChatMessage, type TurnInput, type TurnResult } from "./agent";
-export { checkToolCall, gateApproval, isExplicitYes, asksToCancel, lastPreview, messageText, toolOutputValue } from "./gate";
+export { checkToolCall, gateApproval, isExplicitYes, asksToCancel, lastPreview, messageText, toolOutputValue, statedLimit } from "./gate";
 export {
   BusyError,
   combineHooks,
