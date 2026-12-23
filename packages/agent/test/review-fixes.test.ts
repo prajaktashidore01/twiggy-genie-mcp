@@ -129,6 +129,27 @@ describe("turns that end badly", () => {
   });
 });
 
+describe("a dish left in the cart from another restaurant", () => {
+  it("isn't previewed as if it were the new one: Genie has to ask", async () => {
+    const token = await h.evalToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 5000 });
+    const mcpUrl = `${h.url}/mcp`;
+    const [here, there] = (await h.call("GET", "/api/restaurants?limit=20", token)).body.results;
+    await h.call("POST", "/api/cart/items", token, { dish_id: here.matching_dishes[0].dish_id });
+    const wanted = there.matching_dishes[0].dish_id;
+    const t1 = await runTurn({
+      history: [], userText: "that other dish", token, mcpUrl,
+      model: scriptedModel([() => ({ calls: [call("add_to_cart", { dish_id: wanted })] }), () => ({ calls: [call("preview_order")] }), () => ({ text: "Your cart still has an earlier dish. Order that first, or clear it?" })]),
+    });
+    assert.deepEqual(t1.toolCalls.map((c) => c.blocked ?? (c.data?.error as { code?: string })?.code), ["CART_HAS_OTHER_RESTAURANT", "CART_CONFLICT"]);
+    assert.ok(String((t1.toolCalls[0].data!.error as { message: string }).message).includes(here.matching_dishes[0].name), "the error names what's in the cart");
+    const t2 = await runTurn({
+      history: t1.history, userText: "clear it", token, mcpUrl,
+      model: scriptedModel([() => ({ calls: [call("add_to_cart", { dish_id: wanted, replace_cart: true })] }), () => ({ calls: [call("preview_order")] }), () => ({ text: "Here it is. Shall I place it?" })]),
+    });
+    assert.equal((t2.toolCalls[1].data!.items as { dish_id: string }[])[0].dish_id, wanted);
+  });
+});
+
 describe("provider problems that another provider can solve", () => {
   const provider = async (status: number) => {
     const seen: string[] = [];

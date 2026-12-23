@@ -141,6 +141,8 @@ The rerun of those three passed. The five Hinglish intents then found a fourth p
     - *Providers.* A bad or expired key, a retired model or a too-large request stopped the turn; now the next provider answers.
     - *Smaller ones:* the cheapest dish could be missing from what Genie saw (`sort_by`), "Bangalore" found nothing, "ice cream" found fried rice, a restaurant searched by name was called unavailable, hidden characters got past the injection filter, cancelling failed in Hindi or after "Do you want me to cancel it?", bad input gave 500s, and an unreachable server signed demo users out for good.
 
+13. **Two bugs from live use after that review.** "veg biriyani" in Bengaluru offered Rasmalai as the closest match, because a restaurant there is *named* Biryani Express (no biryani is sold in that city). Food words now have to match the dish, not only the restaurant's name. Then "rasmalai" showed a ticket for Chilli Paneer: that dish was still in the cart from earlier, the new one was refused (`CART_HAS_OTHER_RESTAURANT`), and the model previewed the old cart. The gate now holds that preview (`CART_CONFLICT`), and Genie has to ask whether to order the earlier dish first or clear it.
+
 ## 13. Over budget: a hard stop on the server, with a switch
 
 The brief asks for a second yes above ₹2,000. The user's own budget is a separate promise: the profile says "I want to spend about ₹500". I made going over it a hard stop on the server too (`acknowledged: ["OVER_BUDGET"]`), because a hidden budget trap might run through any MCP client, not only Genie, and a warning that a client ignores protects nobody.

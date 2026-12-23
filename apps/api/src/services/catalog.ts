@@ -125,18 +125,30 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
     queryTokens = fixed.words;
     corrections = fixed.corrections;
   }
+  // Words that name food somewhere on Twiggy. A restaurant called "Biryani Express" that sells no
+  // biryani must not answer a search for biryani with its rasmalai, so for these words only the
+  // dish counts, unless the user typed the restaurant's whole name.
+  const foodText = queryTokens.length
+    ? (await db.query<{ name: string }>("SELECT DISTINCT name FROM dishes")).map((d) => d.name).join(" ").toLowerCase()
+    : "";
+  const foodWords = new Set(queryTokens.filter((t) => hasWord(foodText, t)));
+  const namesRestaurant = (name: string) => queryTokens.length > 1 && queryTokens.every((t) => hasWord(name.toLowerCase(), t));
   // How many query words a dish (or its restaurant) matches. With a query, a dish needs at least one.
-  const score = (dish: Dish, restaurantText: string) => {
+  const score = (dish: Dish, restaurant: Restaurant) => {
     if (!queryTokens.length) return 0;
-    const haystack = `${restaurantText} ${dish.name} ${dish.cuisine} ${dish.category}`.toLowerCase();
-    return queryTokens.filter((t) => hasWord(haystack, t)).length;
+    const dishText = `${dish.name} ${dish.cuisine} ${dish.category}`.toLowerCase();
+    const about = `${restaurant.cuisines.join(" ")} ${restaurant.area}`.toLowerCase();
+    const wholeName = namesRestaurant(restaurant.name);
+    return queryTokens.filter(
+      (t) => hasWord(dishText, t) || hasWord(about, t) || (hasWord(restaurant.name.toLowerCase(), t) && (wholeName || !foodWords.has(t))),
+    ).length;
   };
   // A dish that itself has every query word ("paneer pakora" in its name, cuisine or category),
   // as opposed to a partial match ("Kadai Paneer" for "paneer pakora").
   // Searching for a restaurant by name ("Masala Cafe 68") is an exact match for its dishes too.
   const exact = (dish: Dish, restaurantName: string) =>
     queryTokens.every((t) => hasWord(`${dish.name} ${dish.cuisine} ${dish.category}`.toLowerCase(), t)) ||
-    (queryTokens.length > 1 && queryTokens.every((t) => hasWord(restaurantName.toLowerCase(), t)));
+    namesRestaurant(restaurantName);
   let exactMatches = 0;
   const cuisine = filters.cuisine?.trim().toLowerCase();
   let hidden = 0;
@@ -147,7 +159,6 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
     if (!open.open && !filters.includeClosed) continue;
     if (filters.minRating != null && (restaurant.rating ?? 0) < filters.minRating) continue;
 
-    const restaurantText = `${restaurant.name} ${restaurant.cuisines.join(" ")} ${restaurant.area}`.toLowerCase();
     const menu = byRestaurant.get(restaurant.id) ?? [];
     const matching: Dish[] = [];
     const scores = new Map<string, number>();
@@ -158,7 +169,7 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
       if (filters.minSpice != null && dish.spice_level < filters.minSpice) continue;
       if (filters.maxSpice != null && dish.spice_level > filters.maxSpice) continue;
       if (cuisine && !`${dish.cuisine} ${restaurant.cuisines.join(" ")}`.toLowerCase().includes(cuisine)) continue;
-      const dishScore = score(dish, restaurantText);
+      const dishScore = score(dish, restaurant);
       if (queryTokens.length && dishScore === 0) continue;
       if (!checkDish(dish, user).allowed) {
         hidden += 1;

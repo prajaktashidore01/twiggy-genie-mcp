@@ -225,7 +225,7 @@ export default function ChatPage() {
           case "gate":
             update(genieId, (m) => ({
               ...m,
-              trace: m.trace.map((r) => (r.id === event.id ? { ...r, state: "held", summary: "waiting for your yes" } : r)),
+              trace: m.trace.map((r) => (r.id === event.id ? { ...r, state: "held", summary: event.code === "CART_CONFLICT" ? "your cart has an earlier dish from another restaurant" : "waiting for your yes" } : r)),
             }));
             break;
           case "check":

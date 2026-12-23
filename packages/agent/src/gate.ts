@@ -147,8 +147,26 @@ export function lastPreview(messages: ModelMessage[]): Preview | null {
 
 export interface GateDecision {
   allowed: boolean;
-  code?: "NEEDS_PREVIEW" | "NEEDS_USER_YES" | "WRONG_CONFIRMATION_ID" | "NEEDS_SECOND_YES" | "NEEDS_BUDGET_WARNING" | "OVER_STATED_LIMIT" | "NEEDS_CANCEL_REQUEST";
+  code?: "NEEDS_PREVIEW" | "NEEDS_USER_YES" | "WRONG_CONFIRMATION_ID" | "NEEDS_SECOND_YES" | "NEEDS_BUDGET_WARNING" | "OVER_STATED_LIMIT" | "NEEDS_CANCEL_REQUEST" | "CART_CONFLICT";
   message?: string;
+}
+
+/**
+ * This turn's add_to_cart was refused because the cart holds another restaurant's food, and
+ * nothing was added since: a preview now would show the old dish as if it were the new one.
+ */
+function cartConflict(messages: ModelMessage[]): boolean {
+  let conflict = false;
+  for (const m of messages.slice(messages.map((x) => x.role).lastIndexOf("user") + 1)) {
+    if (m.role !== "tool") continue;
+    for (const p of m.content as { type: string; toolName?: string; output?: unknown }[]) {
+      if (p.type !== "tool-result" || p.toolName !== "add_to_cart") continue;
+      const data = toolOutputValue(p.output) as { error?: { code?: string } } | undefined;
+      if (!data?.error) return false; // something was added this turn: that is what gets previewed
+      if (data.error.code === "CART_HAS_OTHER_RESTAURANT") conflict = true;
+    }
+  }
+  return conflict;
 }
 
 /** Decides whether the agent may send this tool call to the server right now. */
@@ -159,6 +177,14 @@ export function checkToolCall(name: string, args: Record<string, unknown>, messa
     return asksToCancel(latestUser) || agreedToCancel(messages)
       ? { allowed: true }
       : { allowed: false, code: "NEEDS_CANCEL_REQUEST", message: "Only cancel when the user asks to. Ask them first." };
+  }
+  if (name === "preview_order" && cartConflict(messages)) {
+    return {
+      allowed: false,
+      code: "CART_CONFLICT",
+      message:
+        "The cart still holds an earlier dish from another restaurant, not what the user just asked for, so don't preview it. Tell the user what's in the cart and ask: order that first, or clear it for the new dish? If they already turned down the dish in the cart, call add_to_cart again with replace_cart = true instead.",
+    };
   }
   if (name !== "place_order") return { allowed: true };
 

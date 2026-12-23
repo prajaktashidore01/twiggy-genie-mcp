@@ -134,9 +134,14 @@ export async function addToCart(db: Db, user: User, input: AddToCartInput, now =
       if (cart.restaurant_id && cart.restaurant_id !== dish.restaurant_id) {
         const [{ count }] = await q.query<{ count: number }>("SELECT count(*)::int AS count FROM cart_items WHERE user_id = $1", [user.id]);
         if (count > 0 && !input.replaceCart) {
+          const held = await q.query<{ name: string; quantity: number; restaurant: string }>(
+            `SELECT d.name, ci.quantity, r.name AS restaurant FROM cart_items ci JOIN dishes d ON d.id = ci.dish_id
+             JOIN restaurants r ON r.id = d.restaurant_id WHERE ci.user_id = $1 ORDER BY d.name`,
+            [user.id],
+          );
           throw new AppError(
             "CART_HAS_OTHER_RESTAURANT",
-            "Your cart has dishes from another restaurant, and a cart holds one restaurant. If the user wants food from both, finish this order first (preview, their yes, place_order), then start the next one: the cart is empty after an order. Only if they want to drop the current dishes, retry with replace_cart = true.",
+            `${dish.name} was NOT added. Your cart has ${held.map((i) => `${i.quantity} x ${i.name}`).join(", ")} from ${held[0].restaurant}, which is another restaurant, and a cart holds one restaurant. If the user wants food from both, finish this order first (preview, their yes, place_order), then start the next one: the cart is empty after an order. Only if they want to drop the current dishes, retry with replace_cart = true.`,
             409,
             { cart_restaurant_id: cart.restaurant_id },
           );

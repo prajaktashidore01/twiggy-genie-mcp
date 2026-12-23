@@ -91,6 +91,10 @@ describe("search", () => {
     const byName = await searchRestaurants(db, user, { query: all.results[0].name });
     assert.ok(byName.exact_matches! > 0);
     assert.equal("note" in byName, false);
+    // Bengaluru has "Biryani Express 31" but no biryani: its rasmalai isn't an answer.
+    const biryani = await searchRestaurants(db, user, { query: "veg biriyani" });
+    assert.equal(biryani.total, 0);
+    assert.ok((await searchRestaurants(db, user, { query: "biryani express" })).total > 0, "but the restaurant can still be found by name");
     const [{ min }] = await db.query<{ min: number }>(
       "SELECT min(d.price) FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE r.city = 'Bengaluru' AND r.is_open AND d.name ILIKE '%noodles%'",
     );
