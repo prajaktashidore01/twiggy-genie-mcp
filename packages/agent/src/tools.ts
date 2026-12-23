@@ -151,6 +151,8 @@ export function compactForModel(name: string, data: Row): unknown {
       hidden_for_diet_or_allergies: data.hidden_for_your_diet_or_allergies,
       // 0: only partial matches for the query (no dish has every word)
       exact_matches: data.exact_matches,
+      spelling_matched: data.spelling_matched,
+      spelling_note: data.spelling_note,
       // nothing matched (which single filter to relax), or only partial matches
       note: data.note,
       try_without: data.try_without,

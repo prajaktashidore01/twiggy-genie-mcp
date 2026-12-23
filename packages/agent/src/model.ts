@@ -221,7 +221,20 @@ const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
 // Gemini's per-minute limit uses the same "exceeded your current quota" wording, so that
 // phrase alone is not a daily limit: it is a short wait.
 const DAILY = /per ?day|\bRPD\b|\bTPD\b/i;
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Waits, but ends at once when the turn is stopped (Stop button, deadline). */
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 
 interface Candidate {
   id: string;
@@ -241,11 +254,11 @@ function candidatesFor(config: ModelConfig, make: typeof providerModel): Candida
  * `overloaded`: the model itself is swamped (503 "high demand", no answer in time, dropped
  * connection). Another model usually answers at once, so after one retry we move on.
  */
-type Failure = { kind: "busy" | "daily" | "fatal"; message: string; waitSeconds?: number; overloaded?: boolean };
+type Failure = { kind: "busy" | "daily" | "fatal" | "unusable" | "account"; message: string; waitSeconds?: number; overloaded?: boolean };
 
 /** Provider account ids (e.g. Groq's org_...) don't belong in chats, logs or eval reports. */
 export function redact(text: string): string {
-  return text.replace(/\borg_[A-Za-z0-9]{6,}\b/g, "org_…").replace(/\b(sk|gsk|AIza)[-_A-Za-z0-9]{10,}\b/g, "[key hidden]");
+  return text.replace(/\borg_[A-Za-z0-9]{6,}\b/g, "org_…").replace(/\b(sk|gsk|csk|AIza)[-_A-Za-z0-9]{10,}\b/g, "[key hidden]");
 }
 
 function classify(error: unknown, model: string, timedOut: boolean, timeoutMs: number): Failure {
@@ -272,6 +285,11 @@ function classifyRaw(error: unknown, model: string, timedOut: boolean, timeoutMs
       const overloaded = status === 503 || status === 529 || /high demand|overloaded|UNAVAILABLE/i.test(detail);
       return { kind: "busy", message, waitSeconds: header || parseWait(detail), overloaded };
     }
+    // Another provider can still answer these. "account": a bad or expired key, or no credit left,
+    // so every model of this provider fails. "unusable": this model is gone or the request is
+    // too big for it (Groq's free tier has a small limit per request).
+    if (status === 401 || status === 402 || status === 403) return { kind: "account", message };
+    if (status === 404 || status === 413) return { kind: "unusable", message };
     return { kind: "fatal", message };
   }
   const text = errorText(error);
@@ -378,7 +396,14 @@ export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: t
             if (options.abortSignal?.aborted) throw error;
             const failure = classify(error, candidate.id, controller.signal.aborted, timeoutMs);
             lastError = failure.message;
-            if (failure.kind === "fatal") throw new Error(failure.message, { cause: error });
+            const otherProvider = g < groups.length - 1;
+            const elsewhere = failure.kind === "account" ? otherProvider : failure.kind === "unusable" && hasNext;
+            if (elsewhere) {
+              console.warn(`[llm] ${failure.message.slice(0, 160)}, trying the next ${failure.kind === "account" ? "provider" : "model"}`);
+              if (failure.kind === "account") break models;
+              continue models;
+            }
+            if (failure.kind !== "busy" && failure.kind !== "daily") throw new Error(failure.message, { cause: error });
             if (failure.kind === "daily") {
               daily++;
               console.warn(`[llm] ${failure.message}, trying the next model`);
@@ -392,7 +417,7 @@ export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: t
             const asked = failure.waitSeconds;
             const wait = asked === 0 ? 0 : asked && Number.isFinite(asked) && asked > 0 && asked <= maxWait ? asked * 1000 : baseDelay * 2 ** attempt;
             console.warn(`[llm] ${failure.message.slice(0, 160)}, ${attempt < retries ? `retrying in ${Math.round(wait / 1000)}s` : "trying the next model"}`);
-            if (attempt < retries) await sleep(candidate.config.retryDelayMs === 0 ? 0 : wait);
+            if (attempt < retries) await sleep(candidate.config.retryDelayMs === 0 ? 0 : wait, options.abortSignal);
           }
         }
       }

@@ -103,7 +103,7 @@ export default function LoginPage() {
       </fieldset>
       <label className="field">
         <span>Usual budget per order (₹)</span>
-        <input className="input" type="number" min={50} step={50} value={form.budget} onChange={(e) => set("budget", Number(e.target.value))} />
+        <input className="input" type="number" min={50} step={1} value={form.budget} onChange={(e) => set("budget", Number(e.target.value))} />
       </label>
     </>
   );

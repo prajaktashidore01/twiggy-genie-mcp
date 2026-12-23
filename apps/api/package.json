@@ -8,7 +8,8 @@
     "start": "tsx src/index.ts",
     "seed": "tsx src/seed/seed.ts",
     "test": "node --import tsx --test --test-reporter=spec test/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "feedback:export": "tsx src/scripts/export-feedback.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.3.0",

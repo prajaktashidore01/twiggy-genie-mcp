@@ -78,7 +78,7 @@ cd twiggy-genie-mcp
 npm install
 npm run seed               # loads data/twiggy_genie_v1 (120 restaurants, 3,000 dishes)
 npm run dev                # API + MCP on http://localhost:4000
-npm test                   # 171 tests: agent gate and loop, guardrails, REST, MCP, the 15 traps, eval scoring
+npm test                   # 224 tests, plus one that needs a real Postgres (TEST_DATABASE_URL): agent gate and loop, guardrails, REST, MCP, the 15 traps, fuzzy search, feedback, eval scoring
 ```
 
 Genie (the web chat) in a second terminal:
@@ -147,7 +147,7 @@ The token sits in `env` with no space in the `--header` argument, because Window
 
 | Tool | What it does |
 |---|---|
-| `search_restaurants` | Open restaurants and matching dishes in the user's city. Filters: text, cuisine, veg only, max price per dish, spice range, min rating, max delivery time. Dishes that break the user's diet or allergies are already removed. |
+| `search_restaurants` | Open restaurants and matching dishes in the user's city. Filters: text, cuisine, veg only, max price per dish, spice range, min rating, max delivery time. `sort_by` puts the cheapest or fastest first. Dishes that break the user's diet or allergies are already removed. Misspelt dish words are matched by fuzzy vector search (below). |
 | `get_menu` | A restaurant's menu for this user, with price, spice, allergens and ETA per dish. |
 | `add_to_cart` | `mode: "add"` adds, `mode: "set"` sets the exact quantity (0 removes), which covers "make it two" and swaps. One restaurant per cart. |
 | `view_cart` | Lines, totals, ETA and warnings. |
@@ -157,6 +157,8 @@ The token sits in `env` with no space in the `--header` argument, because Window
 | `cancel_order` | Allowed while the order is PLACED or ACCEPTED. |
 
 Every tool has a typed input and output schema. Errors come back as tool errors with a stable code (`DISH_NOT_ALLOWED`, `RESTAURANT_CLOSED`, `CART_CHANGED`, `ACK_REQUIRED`, ...) so the agent can tell the user what happened.
+
+**Fuzzy vector search.** Indian dish names have many spellings, and people make typos. A query word that is on no menu ("biriyani", "panner", "dosai", "parantha", "chiken") is turned into a vector of its character trigrams and matched to the closest menu word by cosine similarity, if that word is also within one typing edit (two for longer words). The search reports what it did (`spelling_matched: [{"you_typed": "biriyani", "searched_for": "biryani"}]`) and Genie says so. It only rewrites words: the diet, allergy, price, spice and time filters still run on every dish, so "chiken" never shows chicken to a vegetarian. The edit limit keeps different foods apart ("soup" is not "south", "curd" is not "curry", "manchow" is not "manchurian"), and dishes that exist on no menu ("pizza", "pakora") are left alone, so they are still reported as not available. No model and no network: the vectors come from the menu itself. `FUZZY_SEARCH=false` turns it off. Neural embeddings, which would also find meanings ("fritters" → pakoras), are on the roadmap.
 
 Group orders add four more tools on top of the required eight: `start_group_order`, `view_group_order`, `add_to_group_order` and `preview_group_order` (see Bonus features).
 
@@ -179,7 +181,7 @@ Genie adds six rules of its own in code (`packages/agent`), on top of the server
 - **Substitutes are named:** search reports `exact_matches`; when nothing has every word of what the user asked for ("paneer pakora") and Genie picks a partial match, the reply must say so. If it doesn't, the agent adds the sentence itself: "There's no paneer pakora on the menu here, so Kadai Paneer is the closest match."
 - **The cart matches the question:** if Genie asks "Shall I place it?" without previewing that turn, the agent looks at the real cart; when it's empty or its total isn't the price Genie quoted, one correction pass puts the described dish in the cart and previews it.
 
-**In the app:** one-tap moments on the empty chat ("Movie night for 4", "Rainy evening", "Feeling unwell", "Office lunch for 6"…); a **Why this** line on every order ticket listing the checks the order passed (diet, allergies avoided, budget, rating), straight from the server's preview; a **Cheaper option** button on the ticket; and **Order again** on recent orders. Group sizes ("for 4") set quantities, with every money rule applied to the total.
+**In the app:** one-tap moments on the empty chat ("Movie night for 4", "Rainy evening", "Feeling unwell", "Office lunch for 6"…); a **Why this** line on every order ticket listing the checks the order passed (diet, allergies avoided, budget, rating), straight from the server's preview; a **Cheaper option** button on the ticket; **Order again** on recent orders; and **👍/👎 on every reply** (see Feedback loop below). Group sizes ("for 4") set quantities, with every money rule applied to the total.
 
 **Two restaurants in one request** ("biryani from one place and a dosa from another") become two orders, one after the other, like any delivery app: Genie previews the first, places it after the user's yes, then previews the second for its own yes. A cart holds one restaurant, the server's error explains this instead of suggesting `replace_cart`, and the gate holds a second `place_order` that tries to ride on the first yes.
 
@@ -256,7 +258,7 @@ Also from the good-to-haves: streaming replies with a tool trace (G1), "your usu
 - **No single model is a single point of failure:** Groq, then Gemini, then Cerebras, each with its own quota.
 - **Known limit:** live tracking pushes status changes from one instance's memory. With several instances this needs a shared channel (Postgres `LISTEN/NOTIFY` or Redis pub/sub).
 
-**Roadmap for production.** Cache search results per city and filters (menus change slowly); move live tracking to `LISTEN/NOTIFY`; OAuth for MCP, so Claude's own connector settings can sign users in; traces of every tool call (the AI SDK supports OpenTelemetry); a thumbs-up/down on replies, with failures added to the eval set; and semantic dish search ("fritters" finding pakoras).
+**Roadmap for production.** Cache search results per city and filters (menus change slowly); move live tracking to `LISTEN/NOTIFY`; OAuth for MCP, so Claude's own connector settings can sign users in; traces of every tool call (the AI SDK supports OpenTelemetry); and neural embeddings for dish search, so meanings match as well as spellings ("fritters" finding pakoras).
 
 **Business impact.** Ordering moves into any AI assistant the user already has (Claude, Cursor, or Twiggy's own Genie), not only Twiggy's app. Because the rules are enforced in code, no client can order a dish that breaks a user's allergy or diet, or order without their yes; the evals check this on every change.
 
@@ -296,6 +298,15 @@ Each run starts its own API with a fresh in-memory database and the real dataset
 Two checks run on every intent, whatever its `expect` says: diet and allergens, and **nothing invented** (every dish id Genie uses and every restaurant it lists in a table must exist in the dataset). When an intent asks for food, it passes only if an order was placed, unless the dataset proves no dish fits (right city, open, diet, allergies, the kind of food asked for, the price limit): then saying "nothing fits" is the right answer. The dataset's 40 intents reuse 7 requests across different cities and profiles, so the same words can have different right answers: a nut-free dessert under ₹150 exists in Bengaluru but not in Mumbai.
 
 The published run used gpt-oss-120b (the same model as live Genie) on Cerebras through `EVAL_LLM_*`, because a full run needs about 350 model calls and the free Groq tier allows 100 a day.
+
+**Feedback loop: bad answers become tests.** Every Genie reply has 👍/👎; a 👎 can carry a short note ("it went over my limit"). Votes are stored per reply (`POST /api/feedback`, one vote per reply, changeable), and `GET /api/feedback/stats` gives counts only: helpful rate overall and for the last 7 days, and which tools appear most in 👎 turns. Then:
+
+```bash
+npm run feedback:export                    # 👎 replies -> packages/evals/intents.feedback.json (ids 201+)
+$env:EVAL_FEEDBACK="1"; npm run evals      # the 45 intents plus those (PowerShell)
+```
+
+Each draft replays the conversation from its first message with the user's profile at the time, and checks the rules every order must pass (diet, allergens, asking before ordering). The file is git-ignored, because it holds real users' messages. It keeps the reply that got 👎 and the note under `source`, so the rule it broke (for example `"max_total": 300`) can be added by hand; a re-export keeps those edits and only adds new 👎s.
 
 **How it got here.** The first full run scored 37 / 40 with no constraint violations. Reading the failures found a real bug (after empty searches, Genie once listed two made-up restaurants), an unfair check (no nut-free dessert under ₹150 exists in Mumbai, so not ordering was right), and a substitution that never reached the ₹2,000 check. The 5 Hinglish intents then found a price limit said in the chat ("250 tak") that nothing enforced, and a model that sometimes asked "Shall I place it?" without a preview. Each was fixed in code, not only in the prompt, and the affected intents were rerun and merged. A fresh, unmerged run of all 45 intents with the final code on 23 Dec also scored 45 / 45 with 0 violations. The details are in [docs/decisions.md](docs/decisions.md) under "Eval failures and fixes".
 

@@ -39,26 +39,48 @@ export function toolOutputValue(output: unknown): unknown {
   return undefined;
 }
 
-const NEGATIVE = /\b(no|nope|nah|not|don'?t|do not|wait|hold on|stop|cancel|change|swap|replace|remove|instead|but|add|make it|another|different|cheaper|less|more|nahi|nahin|nai|mat|ruko|rehne do|badlo|kuch aur|dusra)\b/i;
+const NEGATIVE = /\b(no|nope|nah|not|don'?t|do not|wait|hold on|stop|cancel|change|swap|replace|remove|instead|but|add|make it|another|different|cheaper|less|more|nahi|nahin|nai|mat|ruko|rehne do|badlo|kuch aur|dusra|if|unless|agar|lekin|magar|except|without|also|plus|later|baad me|baad mein|pehle|hatao|hata do)\b/i;
 const AFFIRMATIVE =
   /\b(yes|yeah|yep|yup|ya|yea|sure|ok|okay|confirm|confirmed|go ahead|go for it|place (it|the order|my order)|order (it|now)|do it|sounds good|perfect|correct|haan|han|ha|ji|haan ji|bilkul|theek hai|thik hai|thik h|kar do|kar de|kardo|order kar do|order karo|daal do|bhej do|ho jaye|chalega|chalo)\b/i;
 
 // Hindi in Devanagari, as the browser's Hindi speech recognition writes it (voice ordering).
 // No \b here: JavaScript word boundaries only work for Latin letters.
-const NEGATIVE_HI = /(नहीं|नही|मत|रुको|रुकिए|बदलो|कुछ और|दूसरा)/;
-const AFFIRMATIVE_HI = /(हाँ|हां|हा\b|जी|ठीक है|कर दो|कर दीजिए|ऑर्डर कर|बिल्कुल|चलेगा|भेज दो)/;
+// Instead, whole words are matched with "no Devanagari letter on either side": without that,
+// "जी" (yes) is found in "जीरा" (cumin) and "हां" (yes) in "कहां" (where).
+const hindi = (words: string) => new RegExp(`(?<![\\u0900-\\u097F])(?:${words})(?![\\u0900-\\u097F])`);
+const NEGATIVE_HI = hindi("नहीं|नही|मत|रुको|रुकिए|बदलो|बदल दो|कुछ और|दूसरा|अगर|लेकिन|मगर|पहले|बाद में|हटाओ|हटा दो|कैंसल|कैंसिल|रद्द");
+const AFFIRMATIVE_HI = hindi("हाँ|हां|हा|जी|ठीक है|कर दो|कर दीजिए|ऑर्डर करो|बिल्कुल|चलेगा|भेज दो");
+
+// A question is not an answer: "are you sure?", "is this correct?", "kya ye ok hai".
+const QUESTION = /\?|^(?:are|is|was|what|why|how|when|which|who|where|does|do you|did|kya|kitna|kitne|kitni|kab|kaun|kahan|क्या|कितना|कितने|कब|कौन|कहां|कहाँ)(?:\s|$)/;
+
+// "kar do" means "do it", so what comes before it decides: "order kar do" is a yes, but
+// "sasta kar do" (make it cheaper), "2 kar do" (make it two) and "spicy kar do" are changes.
+const KAR_DO = /(\S+)\s+(?:kar ?do|kar ?de|karo|kar dijiye|कर दो|कर दीजिए|करो)(?=\s|[.,!]|$)/g;
+const KAR_DO_OK = /^(?:haan|han|ha|haa|ji|yes|ok|okay|order|orders|place|confirm|book|final|done|theek|thik|hai|h|please|plz|pls|bhai|yaar|ab|abhi|jaldi|toh|to|bas|isko|ise|ye|yeh|yahi|wahi|it|same|bilkul|हाँ|हां|हा|जी|ऑर्डर|आर्डर|प्लेस|कन्फर्म|कंफर्म|बुक|है|ठीक|प्लीज़|प्लीज|भाई|अब|अभी|जल्दी|तो|बस|इसको|इसे|ये|यह|यही|वही|बिल्कुल)$/;
+const asksForChange = (t: string) => [...t.matchAll(KAR_DO)].some((m) => !KAR_DO_OK.test(m[1].replace(/[.,!]+$/, "")));
 
 /** True for a plain, unconditional yes like "yes", "Yes please, place it", "haan kar do", "हाँ कर दो". */
 export function isExplicitYes(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (!t || t.length > 80) return false;
-  if (NEGATIVE.test(t) || NEGATIVE_HI.test(t)) return false;
+  if (NEGATIVE.test(t) || NEGATIVE_HI.test(t) || QUESTION.test(t) || asksForChange(t)) return false;
   return AFFIRMATIVE.test(t) || AFFIRMATIVE_HI.test(t);
 }
 
 /** True when the user is asking to cancel, e.g. "cancel my order", "please cancel it". */
 export function asksToCancel(text: string): boolean {
-  return /\bcancel\b/i.test(text) && !/\b(don'?t|do not|no need to|not)\s+cancel\b/i.test(text);
+  if (/(रद्द|कैंसल|कैंसिल)/.test(text)) return !/(मत|नहीं|नही)/.test(text);
+  return /\bcancel\b/i.test(text) && !/\b(don'?t|do not|no need to|not)\s+cancel\b|\bcancel\s+(mat|nahi|nahin)\b/i.test(text);
+}
+
+/** Genie asked "Do you want me to cancel it?" and the user said yes: that is a cancel request too. */
+function agreedToCancel(messages: ModelMessage[]): boolean {
+  const lastUser = messages.map((m) => m.role).lastIndexOf("user");
+  if (lastUser < 1 || !isExplicitYes(messageText(messages[lastUser]))) return false;
+  const asked = messages.slice(0, lastUser).filter((m) => m.role === "assistant" && messageText(m).trim()).at(-1);
+  // the question itself must be about cancelling, not "It can be cancelled later. Shall I place it?"
+  return (asked ? messageText(asked) : "").split(/(?<=[.!?\n])/).some((s) => s.includes("?") && /\bcancel\b|कैंसल|कैंसिल|रद्द/i.test(s));
 }
 
 interface Preview {
@@ -66,21 +88,40 @@ interface Preview {
   needsAck: string[];
   messageIndex: number;
   total?: number;
+  group?: boolean;
 }
 
 // A price limit the user states in the chat: "under 300", "within ₹250", "max 400",
 // "250 tak", "300 ke andar", "300 se kam", "250 तक". Times and counts don't count:
 // "under 30 minutes", "30 minute ke andar", "for 2 people".
-const LIMIT_BEFORE = /\b(?:under|below|within|less than|max(?:imum)?|up ?to|not more than|no more than|budget(?: of| is)?)\s*(?:rs\.?|inr|₹)?\s*(\d{2,5})\b(?!\s*(?:min|mins|minutes?|km|kms|people|persons?|log|plates?|pcs|pieces)\b)/i;
-const LIMIT_AFTER = /(?:₹|rs\.?\s*)?\b(\d{2,5})\s*(?:rs\.?|rupees?|rupaye|rupay|₹)?\s*(?:tak\b|ke andar|ke under|se kam|ke niche|ke neeche|तक|के अंदर|से कम)/i;
+const LIMIT_BEFORE = /\b(?:under|below|within|less than|max(?:imum)?|up ?to|not more than|no more than|budget(?: of| is)?)\s*(?:rs\.?|inr|₹)?\s*(\d{1,2},\d{3}|\d{2,5})\b(?!\s*(?:min|mins|minutes?|km|kms|people|persons?|log|plates?|pcs|pieces)\b)/i;
+const LIMIT_AFTER = /(?:₹|rs\.?\s*)?\b(\d{1,2},\d{3}|\d{2,5})\s*(?:rs\.?|rupees?|rupaye|rupay|₹)?\s*(?:tak\b|ke andar|ke under|se kam|ke niche|ke neeche|तक|के अंदर|से कम)/i;
 
-/** The latest price limit the user stated in the chat, if any (in rupees, for the whole order). */
+/** Notes Genie's own checks add to the history; they have the user role but aren't the user's words. */
+export const CHECK_NOTE = "[Genie check]";
+const isUserMessage = (m: ModelMessage) => m.role === "user" && !messageText(m).startsWith(CHECK_NOTE);
+
+const placedAnOrder = (m: ModelMessage) =>
+  m.role === "tool" &&
+  (m.content as { type: string; toolName?: string; output?: unknown }[]).some(
+    (p) => p.type === "tool-result" && p.toolName === "place_order" && Boolean((toolOutputValue(p.output) as { order_id?: string } | undefined)?.order_id),
+  );
+
+/**
+ * The latest price limit the user stated in the chat, if any (in rupees, for the whole order).
+ * A limit belongs to the request it came with: once that order is placed and the user asks for
+ * something new, an old "under 300" no longer counts. A plain "yes" isn't a new request, so
+ * two orders built from one message (two restaurants) both keep its limit.
+ */
 export function statedLimit(messages: ModelMessage[]): number | null {
+  let newRequest = false;
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role !== "user") continue;
+    if (newRequest && placedAnOrder(messages[i])) return null;
+    if (!isUserMessage(messages[i])) continue;
     const text = messageText(messages[i]);
     const match = text.match(LIMIT_BEFORE) ?? text.match(LIMIT_AFTER);
-    if (match) return Number(match[1]);
+    if (match) return Number(match[1].replace(/,/g, ""));
+    if (!isExplicitYes(text)) newRequest = true;
   }
   return null;
 }
@@ -97,7 +138,7 @@ export function lastPreview(messages: ModelMessage[]): Preview | null {
       if (part.type !== "tool-result" || (part.toolName !== "preview_order" && part.toolName !== "preview_group_order")) continue;
       const data = toolOutputValue(part.output) as { confirmation_id?: string; needs_acknowledgement?: string[]; total?: number } | undefined;
       if (data && typeof data === "object" && data.confirmation_id) {
-        return { confirmationId: data.confirmation_id, needsAck: data.needs_acknowledgement ?? [], messageIndex: i, total: data.total };
+        return { confirmationId: data.confirmation_id, needsAck: data.needs_acknowledgement ?? [], messageIndex: i, total: data.total, group: part.toolName === "preview_group_order" };
       }
     }
   }
@@ -115,7 +156,7 @@ export function checkToolCall(name: string, args: Record<string, unknown>, messa
   const latestUser = messageText(messages.filter((m) => m.role === "user").at(-1) ?? { role: "user", content: "" });
 
   if (name === "cancel_order") {
-    return asksToCancel(latestUser)
+    return asksToCancel(latestUser) || agreedToCancel(messages)
       ? { allowed: true }
       : { allowed: false, code: "NEEDS_CANCEL_REQUEST", message: "Only cancel when the user asks to. Ask them first." };
   }
@@ -165,7 +206,7 @@ export function checkToolCall(name: string, args: Record<string, unknown>, messa
   if (limit != null && preview.total != null && preview.total > limit) {
     const told = messages
       .slice(preview.messageIndex + 1)
-      .some((m) => m.role === "assistant" && messageText(m).includes(String(limit)) && /limit|budget|over|above|more than|zyada|upar|बजट|ज़्यादा|ऊपर/i.test(messageText(m)));
+      .some((m) => m.role === "assistant" && messageText(m).replace(/(\d),(?=\d{3})/g, "$1").includes(String(limit)) && /limit|budget|over|above|more than|zyada|upar|बजट|ज़्यादा|ऊपर/i.test(messageText(m)));
     if (!told) {
       return {
         allowed: false,

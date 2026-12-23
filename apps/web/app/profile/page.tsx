@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Topbar } from "@/components/Topbar";
-import { ALLERGENS, CITIES, DIETS, api, getToken, type Profile } from "@/lib/api";
+import { ALLERGENS, ApiError, CITIES, DIETS, api, getToken, type Profile } from "@/lib/api";
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -21,10 +21,13 @@ export default function ProfilePage() {
         setProfile(user);
         setDraft(user);
       })
-      .catch(() => router.replace("/login"));
+      .catch((e) => {
+        if (e instanceof ApiError && e.status === 401) router.replace("/login");
+        else setError((e as Error).message);
+      });
   }, [router]);
 
-  if (!draft) return null;
+  if (!draft) return error ? <p className="error-text" role="alert">{error}</p> : null;
   const set = <K extends keyof Profile>(key: K, value: Profile[K]) => {
     setDraft({ ...draft, [key]: value });
     setStatus("");
@@ -66,7 +69,8 @@ export default function ProfilePage() {
           <label className="field">
             <span>City</span>
             <select className="input" value={draft.city} onChange={(e) => set("city", e.target.value)}>
-              {CITIES.map((c) => (
+              {/* a profile made through the API can have a city that isn't in our list */}
+              {[...(CITIES.includes(draft.city) ? [] : [draft.city]), ...CITIES].map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </select>
@@ -99,7 +103,7 @@ export default function ProfilePage() {
         </fieldset>
         <label className="field">
           <span>Usual budget per order (₹)</span>
-          <input className="input" type="number" min={50} step={50} value={draft.budget} onChange={(e) => set("budget", Number(e.target.value))} />
+          <input className="input" type="number" min={50} step={1} value={draft.budget} onChange={(e) => set("budget", Number(e.target.value))} />
         </label>
         {error && <p className="error-text" role="alert">{error}</p>}
         <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>

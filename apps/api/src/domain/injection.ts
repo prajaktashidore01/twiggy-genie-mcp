@@ -32,7 +32,9 @@ const SUSPICIOUS: RegExp[] = [
 ];
 
 export function looksLikeInstruction(sentence: string): boolean {
-  return SUSPICIOUS.some((pattern) => pattern.test(sentence));
+  // NFKC turns look-alike letters (full-width "ｉｇｎｏｒｅ") into plain ones before matching.
+  const plain = sentence.normalize("NFKC");
+  return SUSPICIOUS.some((pattern) => pattern.test(plain));
 }
 
 export interface CleanText {
@@ -44,7 +46,11 @@ export interface CleanText {
 export function cleanUntrustedText(raw: string | null | undefined, maxLength = 400): CleanText {
   if (!raw) return { text: "", removed: 0 };
   // Strip control characters and zero-width characters often used to hide instructions.
-  const normalized = raw.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/g, " ");
+  // Invisible ones are deleted, not replaced by a space: "ig<zero-width>nore" must read as
+  // "ignore" again, or the patterns below would miss it.
+  const normalized = raw
+    .replace(/[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, "")
+    .replace(/[\u0000-\u0008\u000B-\u001F\u007F\u2028\u2029]/g, " ");
   const sentences = normalized.split(/(?<=[.!?\n])\s+/);
   const kept: string[] = [];
   let removed = 0;

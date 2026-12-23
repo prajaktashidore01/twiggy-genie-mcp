@@ -2,9 +2,11 @@
 // allergens, so the agent never even sees a dish it isn't allowed to add.
 import type { Db } from "../db/client.js";
 import { checkDish, dishAllergens } from "../domain/guardrails.js";
-import { estimateEta, userPoint } from "../domain/eta.js";
+import { canonicalCity, estimateEta, userPoint } from "../domain/eta.js";
 import { openState } from "../domain/hours.js";
+import { correctWords, words, type Correction } from "../domain/fuzzy.js";
 import { cleanUntrustedText } from "../domain/injection.js";
+import { config } from "../config.js";
 import { AppError, type Dish, type Restaurant, type User } from "../domain/types.js";
 
 export interface SearchFilters {
@@ -19,7 +21,10 @@ export interface SearchFilters {
   city?: string;
   includeClosed?: boolean;
   limit?: number;
+  /** "best" (default): match, then rating. "price": cheapest first, "rating", "eta": fastest first. */
+  sortBy?: SortBy;
 }
+export type SortBy = "best" | "price" | "rating" | "eta";
 
 // Words that describe the request rather than a dish or restaurant name. Diet, spice, price
 // and time are handled by the structured filters, so they are dropped from text matching.
@@ -29,6 +34,14 @@ const STOPWORDS = new Set([
   "veg", "vegetarian", "nonveg", "non", "jain", "eggetarian", "spicy", "mild", "hot", "light", "heavy", "cheap",
   "quick", "fast", "good", "nice", "tasty", "best", "lunch", "dinner", "breakfast", "snack", "two", "one", "free",
 ]);
+
+/** The word starts a word of the text: "noodle" finds "noodles", but "ice" doesn't find "rice". */
+export function hasWord(text: string, word: string): boolean {
+  for (let i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + 1)) {
+    if (i === 0 || !/[a-z0-9]/.test(text[i - 1])) return true;
+  }
+  return false;
+}
 
 function tokens(value: string): string[] {
   return value
@@ -89,7 +102,7 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
   const city = (filters.city ?? user.city ?? "").trim();
   const restaurants = await db.query<Restaurant>(
     city ? "SELECT * FROM restaurants WHERE lower(city) = lower($1)" : "SELECT * FROM restaurants",
-    city ? [city] : [],
+    city ? [canonicalCity(city)] : [],
   );
   if (!restaurants.length) return { city, results: [], total: 0, hidden_for_your_diet_or_allergies: 0 };
 
@@ -97,16 +110,33 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
   const byRestaurant = new Map<string, Dish[]>();
   for (const d of dishes) byRestaurant.set(d.restaurant_id, [...(byRestaurant.get(d.restaurant_id) ?? []), d]);
 
-  const queryTokens = tokens(filters.query ?? "");
+  // Fuzzy vector search: a query word that is on no menu here ("biriyani") is matched to the
+  // closest menu word ("biryani") by trigram vectors. See domain/fuzzy.ts.
+  let queryTokens = tokens(filters.query ?? "");
+  let corrections: Correction[] = [];
+  if (queryTokens.length && config.fuzzySearch) {
+    const menuText = [
+      ...restaurants.map((r) => `${r.name} ${r.cuisines.join(" ")} ${r.area}`),
+      ...dishes.map((d) => `${d.name} ${d.cuisine} ${d.category}`),
+    ]
+      .join(" ")
+      .toLowerCase();
+    const fixed = correctWords(queryTokens, words(menuText), menuText);
+    queryTokens = fixed.words;
+    corrections = fixed.corrections;
+  }
   // How many query words a dish (or its restaurant) matches. With a query, a dish needs at least one.
   const score = (dish: Dish, restaurantText: string) => {
     if (!queryTokens.length) return 0;
     const haystack = `${restaurantText} ${dish.name} ${dish.cuisine} ${dish.category}`.toLowerCase();
-    return queryTokens.filter((t) => haystack.includes(t)).length;
+    return queryTokens.filter((t) => hasWord(haystack, t)).length;
   };
   // A dish that itself has every query word ("paneer pakora" in its name, cuisine or category),
   // as opposed to a partial match ("Kadai Paneer" for "paneer pakora").
-  const exact = (dish: Dish) => queryTokens.every((t) => `${dish.name} ${dish.cuisine} ${dish.category}`.toLowerCase().includes(t));
+  // Searching for a restaurant by name ("Masala Cafe 68") is an exact match for its dishes too.
+  const exact = (dish: Dish, restaurantName: string) =>
+    queryTokens.every((t) => hasWord(`${dish.name} ${dish.cuisine} ${dish.category}`.toLowerCase(), t)) ||
+    (queryTokens.length > 1 && queryTokens.every((t) => hasWord(restaurantName.toLowerCase(), t)));
   let exactMatches = 0;
   const cuisine = filters.cuisine?.trim().toLowerCase();
   let hidden = 0;
@@ -144,23 +174,25 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
       matching.splice(0, matching.length, ...quick);
     }
     if (!matching.length) continue;
-    exactMatches += matching.filter(exact).length;
+    exactMatches += matching.filter((d) => exact(d, restaurant.name)).length;
 
     // The restaurant's ETA is worked out from the dishes that are actually shown.
     const prep = median(matching.map((d) => d.prep_minutes));
     const summary = publicRestaurant(restaurant, user, prep, now);
+    const sortBy = filters.sortBy ?? "best";
     const top = matching
-      .sort((a, b) => scores.get(b.id)! - scores.get(a.id)! || (b.rating ?? 0) - (a.rating ?? 0) || a.price - b.price)
+      .sort((a, b) => scores.get(b.id)! - scores.get(a.id)! || (sortBy === "price" ? a.price - b.price : sortBy === "eta" ? a.prep_minutes - b.prep_minutes : 0) || (b.rating ?? 0) - (a.rating ?? 0) || a.price - b.price)
       .slice(0, 5)
       .map((d) => publicDish(d, user, restaurant));
     const best = Math.max(...matching.map((d) => scores.get(d.id)!));
-    results.push({ ...summary, matching_dishes: top, matching_dish_count: matching.length, match_score: best });
+    results.push({ ...summary, matching_dishes: top, matching_dish_count: matching.length, match_score: best, lowest_price: top[0].price });
   }
 
   results.sort(
     (a, b) =>
       Number(b.is_open) - Number(a.is_open) ||
       b.match_score - a.match_score ||
+      (filters.sortBy === "price" ? a.lowest_price - b.lowest_price : filters.sortBy === "eta" ? a.eta_minutes - b.eta_minutes : 0) ||
       (b.rating ?? 0) - (a.rating ?? 0) ||
       a.eta_minutes - b.eta_minutes,
   );
@@ -168,9 +200,15 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
   const found = {
     city,
     total: results.length,
-    results: results.slice(0, limit).map(({ match_score: _score, ...r }) => r),
+    results: results.slice(0, limit).map(({ match_score: _score, lowest_price: _price, ...r }) => r),
     hidden_for_your_diet_or_allergies: hidden,
     ...(queryTokens.length ? { exact_matches: exactMatches } : {}),
+    ...(corrections.length
+      ? {
+          spelling_matched: corrections.map(({ you_typed, searched_for }) => ({ you_typed, searched_for })),
+          spelling_note: `Searched by closest spelling: ${corrections.map((c) => `"${c.you_typed}" as "${c.searched_for}"`).join(", ")}. Say what you searched for if the user's word looked different.`,
+        }
+      : {}),
     ...(queryTokens.length && exactMatches === 0 && results.length
       ? {
           note: `No dish matches every word of "${filters.query}": these are partial matches. If you pick one, tell the user plainly that "${filters.query}" isn't available and this is the closest match.`,

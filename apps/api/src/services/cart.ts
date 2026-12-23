@@ -31,7 +31,8 @@ export interface CartView {
   warnings: string[];
 }
 
-async function ensureCart(q: Queryable, userId: string) {
+/** Creates the cart if needed and locks its row, so changes to one user's cart run one at a time. */
+export async function ensureCart(q: Queryable, userId: string) {
   await q.query("INSERT INTO carts (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING", [userId]);
   const [cart] = await q.query<{ restaurant_id: string | null; version: number }>(
     "SELECT restaurant_id, version FROM carts WHERE user_id = $1 FOR UPDATE",
@@ -153,13 +154,16 @@ export async function addToCart(db: Db, user: User, input: AddToCartInput, now =
         [user.id, dish.id, input.quantity, input.note ?? ""],
       );
     } else {
-      const [row] = await q.query<{ quantity: number }>(
+      // Checked before writing: the table's own CHECK (1 to 20) would surface as a server error.
+      const [existing] = await q.query<{ quantity: number }>("SELECT quantity FROM cart_items WHERE user_id = $1 AND dish_id = $2", [user.id, dish.id]);
+      if ((existing?.quantity ?? 0) + input.quantity > 20) {
+        throw new AppError("BAD_QUANTITY", `You can't have more than 20 of one dish. The cart already has ${existing?.quantity ?? 0} × ${dish.name}.`);
+      }
+      await q.query(
         `INSERT INTO cart_items (user_id, dish_id, quantity, note) VALUES ($1,$2,$3,$4)
-         ON CONFLICT (user_id, dish_id) DO UPDATE SET quantity = cart_items.quantity + $3
-         RETURNING quantity`,
+         ON CONFLICT (user_id, dish_id) DO UPDATE SET quantity = cart_items.quantity + $3, note = COALESCE(NULLIF($4, ''), cart_items.note)`,
         [user.id, dish.id, input.quantity, input.note ?? ""],
       );
-      if (row.quantity > 20) throw new AppError("BAD_QUANTITY", "You can't have more than 20 of one dish.");
     }
 
     const [{ count }] = await q.query<{ count: number }>("SELECT count(*)::int AS count FROM cart_items WHERE user_id = $1", [user.id]);

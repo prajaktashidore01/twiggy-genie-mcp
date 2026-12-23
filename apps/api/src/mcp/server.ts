@@ -155,6 +155,7 @@ export function buildMcpServer(db: Db, userId: string): McpServer {
         city: z.string().max(60).optional().describe("Defaults to the user's city"),
         include_closed: z.boolean().optional(),
         limit: z.number().int().min(1).max(20).optional(),
+        sort_by: z.enum(["best", "price", "rating", "eta"]).optional().describe("'price' for cheapest first (use it for 'cheapest'/'cheaper'), 'eta' for fastest first. Default: best match, then rating"),
       },
       outputSchema: {
         your_profile: profileOut,
@@ -163,6 +164,11 @@ export function buildMcpServer(db: Db, userId: string): McpServer {
         hidden_for_your_diet_or_allergies: z.number(),
         results: z.array(restaurantOut.extend({ matching_dishes: z.array(dishOut), matching_dish_count: z.number() })),
         exact_matches: z.number().optional().describe("With a query: dishes that have every word of it. 0 means the results are only partial matches"),
+        spelling_matched: z
+          .array(z.object({ you_typed: z.string(), searched_for: z.string() }))
+          .optional()
+          .describe("Query words that are on no menu and were searched by their closest menu spelling (fuzzy vector search)"),
+        spelling_note: z.string().optional(),
         note: z.string().optional().describe("When nothing matched (why, and what to try), or when the results only partly match the query"),
         try_without: z
           .array(z.object({ filter: z.string(), results: z.number() }))
@@ -186,6 +192,7 @@ export function buildMcpServer(db: Db, userId: string): McpServer {
           city: args.city,
           includeClosed: args.include_closed,
           limit: args.limit,
+          sortBy: args.sort_by,
         });
         return { your_profile: profileOf(user), ...found };
       }),
@@ -319,7 +326,7 @@ export function buildMcpServer(db: Db, userId: string): McpServer {
     (args) =>
       run(async () => {
         const user = await me();
-        const id = args.order_id ?? (await latestOrderId(db, user));
+        const id = args.order_id || (await latestOrderId(db, user));
         return getOrder(db, user, id) as unknown as Record<string, unknown>;
       }),
   );
@@ -434,7 +441,9 @@ export function mountMcp(app: Express, db: Db): void {
         try {
           decoded = readToken(token);
           await getUser(db, decoded.userId);
-        } catch {
+        } catch (error) {
+          // Only a bad token is a 401. A database hiccup must not tell clients to sign in again.
+          if (!(error instanceof AppError)) throw error;
           throw new InvalidTokenError("Invalid or expired token. Get one from POST /api/eval/token or /api/auth/login.");
         }
         return { token, clientId: decoded.userId, scopes: [], expiresAt: decoded.expiresAt, extra: { userId: decoded.userId } };

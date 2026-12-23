@@ -4,13 +4,14 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentEvent, ChatMessage } from "@twiggy/agent";
+import { Feedback, type Vote } from "@/components/Feedback";
 import { Prose } from "@/components/Prose";
 import { CartPanel, OrderPanel, RecentOrders, type Cart, type Order, type PastOrder } from "@/components/SidePanel";
 import { Ticket, type Preview } from "@/components/Ticket";
 import { Topbar } from "@/components/Topbar";
 import { Trace, type TraceRow } from "@/components/Trace";
 import { VoiceControls, useVoice } from "@/components/Voice";
-import { API_URL, api, getToken, setToken, type Profile } from "@/lib/api";
+import { API_URL, ApiError, api, getToken, setToken, type Profile } from "@/lib/api";
 
 interface UiMessage {
   id: number;
@@ -64,6 +65,8 @@ function Waiting() {
 export default function ChatPage() {
   const router = useRouter();
   const [profile, setProfile] = useState<Profile | null>(null);
+  // The API can't be reached yet (e.g. the free server is waking up)
+  const [offline, setOffline] = useState(false);
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [history, setHistory] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -74,11 +77,46 @@ export default function ChatPage() {
   const [pastOrders, setPastOrders] = useState<PastOrder[]>([]);
   // confirmation ids whose preview turned into an order (the ticket shows "Ordered")
   const [placed, setPlaced] = useState<Set<string>>(new Set());
+  // 👍/👎 per Genie reply (by message id); the session id keeps turn ids unique per chat.
+  const [votes, setVotes] = useState<Map<number, Vote>>(new Map());
+  const sessionId = useRef(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
   const lastConfirmation = useRef<string | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const orderRef = useRef<Order | null>(null);
   orderRef.current = order;
+
+  // ---- feedback ----
+  const feedbackBody = useCallback(
+    (genie: UiMessage, rating: Vote, comment?: string) => {
+      const index = messages.findIndex((m) => m.id === genie.id);
+      const asked = [...messages.slice(0, index)].reverse().find((m) => m.role === "user");
+      const first = messages.find((m) => m.role === "user");
+      return {
+        turn_id: `${sessionId.current}-${genie.id}`,
+        rating,
+        user_message: asked?.text ?? "",
+        first_message: first?.text ?? asked?.text ?? "",
+        genie_reply: genie.text.slice(0, 6000),
+        tools: genie.trace.map((t) => t.name).filter((name) => name !== "grounding_check"),
+        ...(comment ? { comment } : {}),
+      };
+    },
+    [messages],
+  );
+  const setVote = useCallback(
+    async (genie: UiMessage, rating: Vote | null) => {
+      if (rating === null) await api(`/api/feedback/${encodeURIComponent(`${sessionId.current}-${genie.id}`)}`, { method: "DELETE" });
+      else await api("/api/feedback", { method: "POST", body: feedbackBody(genie, rating) });
+      setVotes((v) => {
+        const next = new Map(v);
+        if (rating === null) next.delete(genie.id);
+        else next.set(genie.id, rating);
+        return next;
+      });
+    },
+    [feedbackBody],
+  );
 
   // ---- load the session ----
   useEffect(() => {
@@ -87,12 +125,28 @@ export default function ChatPage() {
       router.replace("/login");
       return;
     }
-    api<{ user: Profile }>("/api/me")
-      .then(({ user }) => setProfile(user))
-      .catch(() => {
-        setToken(null);
-        router.replace("/login");
-      });
+    let left = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const loadProfile = () =>
+      api<{ user: Profile }>("/api/me")
+        .then(({ user }) => {
+          if (left) return;
+          setProfile(user);
+          setOffline(false);
+        })
+        .catch((e) => {
+          if (left) return;
+          if (e instanceof ApiError && e.status === 401) {
+            setToken(null);
+            router.replace("/login");
+            return;
+          }
+          // The server is asleep or unreachable: keep the session (a demo user has no password
+          // to sign in again with) and try again.
+          setOffline(true);
+          timer = setTimeout(loadProfile, 5000);
+        });
+    void loadProfile();
     api<Cart>("/api/cart").then(setCart).catch(() => {});
     api<{ orders: PastOrder[] }>("/api/orders")
       .then(async ({ orders }) => {
@@ -101,6 +155,10 @@ export default function ChatPage() {
         if (active) setOrder(await api<Order>(`/api/orders/${active.order_id}`));
       })
       .catch(() => {});
+    return () => {
+      left = true;
+      clearTimeout(timer);
+    };
   }, [router]);
 
   // ---- live order tracking: the API pushes status changes (server-sent events) ----
@@ -304,6 +362,7 @@ export default function ChatPage() {
                     Tell Genie what you feel like, your budget and how soon you need it. Genie only shows food that fits your diet and
                     allergies, and orders only after you say yes.
                   </p>
+                  {offline && <p role="status">The Twiggy server is waking up. This can take a minute; Genie will be ready as soon as it answers.</p>}
                   <div className="suggestions" aria-label="Quick starts">
                     {MOMENTS.map((m) => (
                       <button key={m.label} onClick={() => send(m.prompt)} disabled={busy || !profile} title={m.prompt}>
@@ -339,6 +398,15 @@ export default function ChatPage() {
                       />
                     )}
                     {m.error && <p className="msg-error">{m.error}</p>}
+                    {m.done && m.text && !m.error && (
+                      <Feedback
+                        vote={votes.get(m.id) ?? null}
+                        onVote={(rating) => setVote(m, rating)}
+                        onComment={async (comment) => {
+                          await api("/api/feedback", { method: "POST", body: feedbackBody(m, -1, comment) });
+                        }}
+                      />
+                    )}
                     {m.stopped && (
                       <p className="msg-stopped">
                         Stopped. Your message is back in the box to edit. Nothing is ordered without your yes; anything already added stays in the cart.

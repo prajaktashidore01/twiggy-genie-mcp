@@ -297,6 +297,78 @@ textarea {
   padding: 0.5rem 0.75rem;
   border-radius: var(--radius-s);
 }
+/* 👍/👎 under a finished reply: quiet until used. */
+.feedback {
+  margin-top: 0.35rem;
+  font-size: var(--step--1);
+  color: var(--ink-soft);
+}
+.feedback-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.feedback-row button {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.feedback-row button:hover {
+  border-color: var(--steel);
+  color: var(--ink);
+}
+.feedback-row button:focus-visible,
+.feedback-note input:focus-visible,
+.feedback-note button:focus-visible {
+  outline: 2px solid var(--leaf);
+  outline-offset: 1px;
+}
+.feedback-row button.on {
+  background: var(--leaf-pale);
+  color: var(--leaf-dark);
+}
+.feedback-row button.on.bad {
+  background: var(--chilli-pale);
+  color: var(--chilli);
+}
+.feedback-thanks {
+  margin: 0 0 0 0.35rem;
+}
+p.feedback-thanks {
+  margin: 0.35rem 0 0;
+}
+.feedback-note {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+  max-width: 28rem;
+}
+.feedback-note input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--steel);
+  border-radius: var(--radius-s);
+  background: var(--paper);
+  color: var(--ink);
+}
+.feedback-note button {
+  font: inherit;
+  font-weight: 700;
+  padding: 0.4rem 0.8rem;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: var(--leaf);
+  color: #fff;
+  cursor: pointer;
+}
 .status-line {
   justify-self: center;
   font-size: var(--step--1);

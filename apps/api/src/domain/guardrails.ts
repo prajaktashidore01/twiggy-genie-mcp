@@ -36,15 +36,31 @@ const ALLERGEN_SYNONYMS: Record<string, Allergen[]> = {
   shellfish: ["shellfish"], crustacean: ["shellfish"], prawn: ["shellfish"], shrimp: ["shellfish"], crab: ["shellfish"],
   sesame: ["sesame"], til: ["sesame"],
   mustard: ["mustard"],
+  seafood: ["fish", "shellfish"], "sea food": ["fish", "shellfish"],
+  "peanut butter": ["peanut"], "dry fruit": ["tree_nut"], kaju: ["tree_nut"], badam: ["tree_nut"], pista: ["tree_nut"],
+  paneer: ["dairy"], cheese: ["dairy"], butter: ["dairy"], curd: ["dairy"],
 };
+
+// Ways to say "no allergies", which must not become an allergen called "none".
+const NO_ALLERGY = new Set(["none", "no", "nil", "na", "n/a", "nothing", "no allergies", "no allergy"]);
+
+/** "cashews", "milk products", "egg allergy" and "gluten intolerance" all find their entry. */
+function lookUpAllergen(key: string): Allergen[] | undefined {
+  const base = key.replace(/ (allergy|allergies|products?|intoleran(?:t|ce)|free)$/, "");
+  for (const k of [key, base, base.replace(/ies$/, "y"), base.replace(/es$/, ""), base.replace(/s$/, "")]) {
+    const hit = ALLERGEN_SYNONYMS[k] ?? ALLERGEN_SYNONYMS[k.replace(/ /g, "_")];
+    if (hit) return hit;
+  }
+  return undefined;
+}
 
 /** "Peanuts", "groundnut " and "PEANUT" all become ["peanut"]. Unknown words are kept as-is. */
 export function normalizeAllergens(values: readonly string[]): string[] {
   const out = new Set<string>();
   for (const value of values) {
-    const key = value.trim().toLowerCase().replace(/[-\s]+/g, " ");
-    if (!key) continue;
-    const mapped = ALLERGEN_SYNONYMS[key] ?? ALLERGEN_SYNONYMS[key.replace(/ /g, "_")];
+    const key = value.trim().toLowerCase().replace(/[-_\s]+/g, " ");
+    if (!key || NO_ALLERGY.has(key)) continue;
+    const mapped = lookUpAllergen(key);
     if (mapped) mapped.forEach((a) => out.add(a));
     else out.add(key.replace(/ /g, "_"));
   }
@@ -90,6 +106,12 @@ export function mentions(text: string, word: string): boolean {
     if (!negatedBefore && !negatedAfter) return true;
   }
   return false;
+}
+
+/** mentions() for text typed by a user: escaped, and "mushrooms" also finds "mushroom". */
+function mentionsPhrase(text: string, phrase: string): boolean {
+  const safe = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return mentions(text, safe) || (safe.length > 4 && safe.endsWith("s") && mentions(text, safe.slice(0, -1)));
 }
 
 export interface Violation {
@@ -147,7 +169,11 @@ export function checkDish(
 
   const userAllergens = normalizeAllergens(user.allergens);
   const contains = dishAllergens(dish);
-  const clash = userAllergens.filter((a) => contains.includes(a));
+  // An allergy outside our ten groups ("mushroom") has no dataset tag, so it's matched against
+  // the dish's own words instead of being saved and never enforced.
+  const known = new Set<string>(ALLERGENS);
+  const words = `${dish.name} ${dish.description}`;
+  const clash = userAllergens.filter((a) => contains.includes(a) || (!known.has(a) && mentionsPhrase(words, a.replace(/_/g, " "))));
   if (clash.length) {
     violations.push({
       rule: "ALLERGEN",

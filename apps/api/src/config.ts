@@ -29,6 +29,8 @@ export const config = {
   evalTokenEnabled: (process.env.EVAL_TOKEN_ENABLED ?? "true") === "true",
   // Weather-based suggestions (Open-Meteo, free, no key). Tests switch it off.
   weatherEnabled: (process.env.WEATHER_ENABLED ?? "true") === "true",
+  // Fuzzy vector search for misspelt dish words (biriyani → biryani). FUZZY_SEARCH=false turns it off.
+  fuzzySearch: (process.env.FUZZY_SEARCH ?? "true") === "true",
   // Genie's web address, for group-order share links (WEB_URL on Render).
   webUrl: (process.env.WEB_URL ?? "https://twiggy-genie-pearl.vercel.app").replace(/\/$/, ""),
   // Test tokens (POST /api/eval/token) per IP per minute: test harnesses make many users.

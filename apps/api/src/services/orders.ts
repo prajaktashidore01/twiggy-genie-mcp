@@ -12,7 +12,7 @@ import { checkDish, normalizeAllergens } from "../domain/guardrails.js";
 import { openState } from "../domain/hours.js";
 import { CANCELLABLE, simulatedMinutes, statusAfter, stepsBetween, timeline } from "../domain/lifecycle.js";
 import { AppError, type Dish, type OrderStatus, type Restaurant, type User } from "../domain/types.js";
-import { viewCart, type CartLine } from "./cart.js";
+import { ensureCart, viewCart, type CartLine } from "./cart.js";
 import { orderEvents } from "./events.js";
 import { lockGroupForOrder } from "./groups.js";
 
@@ -169,6 +169,10 @@ export async function placeOrder(db: Db, user: User, confirmationId: string, ack
     if (group) {
       restaurant = group.restaurant;
     } else {
+      // Lock the cart too. The lock above only covers this confirmation id: two previews of the
+      // same cart have two ids, and without this lock both could be placed at the same moment
+      // (a double order). It also makes a dish added right now wait, instead of being lost.
+      await ensureCart(q, user.id);
       const checked = await assertOrderable(q, user, now);
       if (checked.cart.version !== confirmation.cart_version) {
         throw new AppError("CART_CHANGED", "The cart changed after the preview. Call preview_order again and show the new preview.", 409);
@@ -193,6 +197,7 @@ export async function placeOrder(db: Db, user: User, confirmationId: string, ack
     }
     return created.id;
   });
+  activeOrders.maybe = true;
   const placed = await getOrder(db, user, order, now);
   orderEvents.emit("order", { userId: user.id, orderId: order, status: "PLACED" });
   return placed;
@@ -309,14 +314,26 @@ export async function cancelOrder(db: Db, user: User, orderId: string, reason = 
   return getOrder(db, user, orderId, now);
 }
 
+// Whether an order may still be moving. With none, the ticker doesn't touch the database, so a
+// serverless Postgres (Neon) can sleep instead of being woken every 2 seconds all day.
+const activeOrders = { maybe: true };
+
 /** Background ticker: advances every active order so status pushes (SSE) happen on time. */
 export function startSimulator(db: Db): () => void {
+  let running = false;
   const timer = setInterval(async () => {
+    if (running || !activeOrders.maybe) return;
+    running = true;
+    activeOrders.maybe = false; // an order placed while this tick runs sets it back to true
     try {
       const active = await db.query<OrderRow>("SELECT * FROM orders WHERE status NOT IN ('DELIVERED', 'CANCELLED') LIMIT 500");
+      if (active.length) activeOrders.maybe = true;
       for (const order of active) await advanceOrder(db, order);
     } catch (error) {
+      activeOrders.maybe = true; // try again on the next tick
       console.error("simulator tick failed", error);
+    } finally {
+      running = false;
     }
   }, config.simTickMs);
   timer.unref();

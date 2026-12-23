@@ -37,13 +37,14 @@ function describe(code: number): string {
 
 const cache = new Map<string, { at: number; weather: Weather | null }>();
 const CACHE_MS = 30 * 60_000;
+const FAILED_CACHE_MS = 60_000; // one slow answer shouldn't hide the weather for half an hour
 
 export type FetchLike = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
 
 export async function currentWeather(lat: number, lng: number, fetcher: FetchLike = fetch as FetchLike, now = Date.now()): Promise<Weather | null> {
   const key = `${lat.toFixed(2)},${lng.toFixed(2)}`;
   const hit = cache.get(key);
-  if (hit && now - hit.at < CACHE_MS) return hit.weather;
+  if (hit && now - hit.at < (hit.weather ? CACHE_MS : FAILED_CACHE_MS)) return hit.weather;
   let weather: Weather | null = null;
   try {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,weather_code,precipitation`;

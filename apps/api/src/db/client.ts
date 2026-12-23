@@ -39,6 +39,10 @@ function fromPglite(pglite: PGlite): Db {
 }
 
 function fromPool(pool: pg.Pool): Db {
+  // An idle connection can be closed by the server (Neon does it when it sleeps or restarts).
+  // Without this listener Node treats that as an uncaught error and the whole API exits; with
+  // it, the pool drops that connection and opens a new one for the next query.
+  pool.on("error", (error) => console.warn("[db] idle connection closed:", error.message));
   return {
     async query<T>(sql: string, params: unknown[] = []) {
       const result = await pool.query(sql, params);
@@ -46,6 +50,13 @@ function fromPool(pool: pg.Pool): Db {
     },
     async tx<T>(fn: (q: Queryable) => Promise<T>) {
       const client = await pool.connect();
+      // Same for a connection that drops between two queries of a transaction: the next query
+      // rejects normally, and release(broken) below throws the connection away.
+      let broken: Error | undefined;
+      const onError = (error: Error) => {
+        broken = error;
+      };
+      client.on("error", onError);
       try {
         await client.query("BEGIN");
         const value = await fn({
@@ -56,10 +67,14 @@ function fromPool(pool: pg.Pool): Db {
         await client.query("COMMIT");
         return value;
       } catch (error) {
-        await client.query("ROLLBACK");
+        // Keep the original error even when the connection is gone and ROLLBACK fails too.
+        await client.query("ROLLBACK").catch((e: Error) => {
+          broken = e;
+        });
         throw error;
       } finally {
-        client.release();
+        client.off("error", onError);
+        client.release(broken);
       }
     },
     close: () => pool.end(),
@@ -78,6 +93,7 @@ export async function openDb(options: { memory?: boolean } = {}): Promise<Db> {
         connectionString: config.databaseUrl,
         ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
         max: 5,
+        connectionTimeoutMillis: 15_000, // a clear error instead of a request that hangs forever
       }),
     );
   } else {

@@ -143,3 +143,21 @@ CREATE TABLE IF NOT EXISTS group_order_items (
 );
 
 ALTER TABLE order_confirmations ADD COLUMN IF NOT EXISTS group_order_id uuid REFERENCES group_orders(id);
+
+-- 👍/👎 on Genie's replies. One vote per reply (turn_id), and a vote can be changed.
+-- 👎 rows become draft eval intents: npm run feedback:export -w apps/api
+CREATE TABLE IF NOT EXISTS feedback (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id      uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  turn_id      text NOT NULL,
+  rating       smallint NOT NULL CHECK (rating IN (-1, 1)),
+  user_message text NOT NULL,               -- what the user asked in that turn
+  first_message text NOT NULL DEFAULT '',   -- how the conversation started (the eval replays from here)
+  genie_reply  text NOT NULL,
+  tools        text[] NOT NULL DEFAULT '{}', -- tools Genie called in that turn
+  comment      text NOT NULL DEFAULT '',
+  profile      jsonb NOT NULL,              -- diet, allergens, city, budget at the time
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  updated_at   timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, turn_id)
+);

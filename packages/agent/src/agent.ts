@@ -3,7 +3,7 @@
 // confirmation gate, plugged in as the agent's tool-approval policy. The web app streams
 // the events to the browser, and the eval script runs the same agent.
 import { isStepCount, ToolLoopAgent, type LanguageModel, type ModelMessage } from "ai";
-import { gateApproval, messageText, toolOutputValue } from "./gate";
+import { CHECK_NOTE, gateApproval, lastPreview, messageText, toolOutputValue } from "./gate";
 import { systemPrompt, type Moment, type PastOrder, type Profile } from "./prompt";
 import { connectTwiggy, summarizeOldResult, twiggyTools, type ToolResult } from "./tools";
 
@@ -243,7 +243,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         const note: ModelMessage = {
           role: "user",
           content:
-            `[Genie check] Your reply mentioned ${invented.map((n) => `₹${n}`).join(", ")}, which no tool returned, so those options may not exist. ` +
+            `${CHECK_NOTE} Your reply mentioned ${invented.map((n) => `₹${n}`).join(", ")}, which no tool returned, so those options may not exist. ` +
             "Call search_restaurants now and answer again using only dishes, restaurants, prices and times from the results. " +
             'Start with "Let me check what\'s actually available." Don\'t place an order.',
         };
@@ -257,14 +257,16 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     // "Shall I place it?" about a dish that isn't what's in the cart (no preview this turn):
     // one correction pass puts the dish Genie described in the cart and previews it.
     const previewed = result.toolCalls.some((c) => c.ok && (c.name === "preview_order" || c.name === "preview_group_order"));
-    if (!corrected && out.finishReason !== "tool-calls" && !previewed && !input.signal?.aborted && ASKS_TO_PLACE.test(out.turnText)) {
+    // Not for a group order: its items are in the group, not in this user's cart.
+    const groupOrder = lastPreview(result.history)?.group === true;
+    if (!corrected && !groupOrder && out.finishReason !== "tool-calls" && !previewed && !input.signal?.aborted && ASKS_TO_PLACE.test(out.turnText)) {
       const cart = await connection.call("view_cart", {}).catch(() => null);
       const total = cart?.ok ? Number(cart.data.total) || 0 : null;
       if (cart?.ok && confirmsWrongCart(out.turnText, total)) {
         const note: ModelMessage = {
           role: "user",
           content:
-            `[Genie check] You asked the user to confirm an order, but you didn't call preview_order this turn and the cart ${total ? `holds ₹${total} of something else` : "is empty"}. ` +
+            `${CHECK_NOTE} You asked the user to confirm an order, but you didn't call preview_order this turn and the cart ${total ? `holds ₹${total} of something else` : "is empty"}. ` +
             'Put exactly the dish you described in the cart (set any other dish to 0 with mode "set"), call preview_order, and show that preview. Don\'t place the order.',
         };
         onEvent({ type: "check", invented: [] });
@@ -288,9 +290,35 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       result.history.push({ role: "assistant", content: fallback });
       onEvent({ type: "text", delta: streamedText ? `\n\n${fallback}` : fallback });
       result.reply = fallback;
+    } else if (!out.turnText.trim() && !disclosure) {
+      // The model ended without a word (e.g. it used up its output limit thinking): never show a blank reply.
+      const preview = result.toolCalls.filter((c) => c.ok && (c.name === "preview_order" || c.name === "preview_group_order")).at(-1)?.data;
+      const fallback = preview
+        ? `Here's your order: ₹${preview.total}, about ${preview.eta_minutes} min. Shall I place it?`
+        : "Sorry, I lost my train of thought there. Could you say that again?";
+      appendToLastAssistant(result.history, fallback);
+      onEvent({ type: "text", delta: fallback });
+      result.reply = fallback;
     } else {
       result.reply = out.stepText;
     }
+    return result;
+  } catch (error) {
+    // The order went through, and only the model's closing words failed (busy, out of time).
+    // Reporting an error here would invite the user to order again, so finish the turn ourselves.
+    const placed = result.toolCalls.filter((c) => c.ok && c.name === "place_order").at(-1);
+    if (!placed?.data) throw error;
+    const o = placed.data as { order_id?: string; total?: number; eta_minutes?: number; restaurant?: { name?: string } };
+    const reply = `Your order is placed: ₹${o.total} from ${o.restaurant?.name ?? "the restaurant"}, arriving in about ${o.eta_minutes} min.`;
+    const id = `placed_${o.order_id}`;
+    result.history = [
+      ...messages,
+      { role: "assistant", content: [{ type: "tool-call", toolCallId: id, toolName: "place_order", input: placed.args }] },
+      { role: "tool", content: [{ type: "tool-result", toolCallId: id, toolName: "place_order", output: { type: "json", value: { order_id: o.order_id, total: o.total, status: "PLACED" } } }] },
+      { role: "assistant", content: reply },
+    ];
+    onEvent({ type: "text", delta: streamedText ? `\n\n${reply}` : reply });
+    result.reply = reply;
     return result;
   } finally {
     await connection.close().catch(() => {});
@@ -334,20 +362,32 @@ function appendToLastAssistant(history: ModelMessage[], text: string): void {
 const MONEY_KEY = /price|total|subtotal|fee|amount|budget|cost|^max_/i;
 
 /** Rupee amounts Genie may mention: money fields in tool results, past orders, the budget, the user's own numbers, ₹2,000. */
-export function groundedPrices(history: ModelMessage[], profile: { budget?: number }, orders: unknown[]): { values: Set<number>; limits: Set<number> } {
+export interface Grounded {
+  values: Set<number>;
+  limits: Set<number>;
+  /** Real prices, the only numbers a quantity may multiply ("2 × ₹286"): not the user's "30 minutes". */
+  prices: Set<number>;
+}
+
+export function groundedPrices(history: ModelMessage[], profile: { budget?: number }, orders: unknown[]): Grounded {
   const values = new Set<number>([2000]);
+  const prices = new Set<number>();
   const limits = new Set<number>([2000]);
   const collect = (value: unknown, key = "") => {
-    if (typeof value === "number" && MONEY_KEY.test(key) && value > 0) values.add(Math.round(value));
+    if (typeof value === "number" && MONEY_KEY.test(key) && value > 0) {
+      values.add(Math.round(value));
+      prices.add(Math.round(value));
+    }
     else if (Array.isArray(value)) value.forEach((v) => collect(v, key));
     else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) collect(v, k);
   };
   for (const m of history) {
     if (m.role === "tool" && Array.isArray(m.content)) for (const part of m.content) if (part.type === "tool-result") collect(toolOutputValue(part.output));
-    if (m.role === "user") for (const n of messageText(m).match(/\d[\d,]*/g) ?? []) {
+    // Our own correction notes quote the made-up price: they must not make it look real next time.
+    if (m.role === "user" && !messageText(m).startsWith(CHECK_NOTE)) for (const n of messageText(m).match(/\d[\d,]*/g) ?? []) {
       const v = Number(n.replace(/,/g, ""));
       values.add(v);
-      limits.add(v);
+      if (v >= 50) limits.add(v); // "for 2" and "in 30 minutes" are not price limits
     }
   }
   collect(orders);
@@ -355,13 +395,9 @@ export function groundedPrices(history: ModelMessage[], profile: { budget?: numb
     values.add(profile.budget);
     limits.add(profile.budget);
   }
-  return { values, limits };
+  return { values, limits, prices };
 }
 
-/**
- * ₹ amounts in Genie's reply that don't come from anywhere real. Allowed besides the grounded
- * values themselves: quantities (2 × ₹286) and the gap to a limit ("₹165 over your ₹250").
- */
 /** Every ₹ amount written in a text ("₹286", "Rs. 1,200", "INR 99"). */
 export function rupeeAmounts(text: string): number[] {
   return [...text.matchAll(/(?:₹|\bRs\.?\s?|\bINR\s?)\s?(\d[\d,]*(?:\.\d+)?)/gi)].map((m) => Math.round(Number(m[1].replace(/,/g, ""))));
@@ -382,12 +418,16 @@ export function confirmsWrongCart(replyText: string, cartTotal: number | null): 
   return prices.length > 0 && !prices.includes(cartTotal);
 }
 
-export function ungroundedPrices(text: string, grounded: { values: Set<number>; limits: Set<number> }): number[] {
+/**
+ * ₹ amounts in Genie's reply that don't come from anywhere real. Allowed besides the grounded
+ * values themselves: quantities (2 × ₹286) and the gap to a limit ("₹165 over your ₹250").
+ */
+export function ungroundedPrices(text: string, grounded: Grounded): number[] {
   const found = rupeeAmounts(text);
   const ok = (n: number) => {
     if (grounded.values.has(n)) return true;
+    for (const a of grounded.prices) if (n % a === 0 && n / a <= 20) return true;
     for (const a of grounded.values) {
-      if (a > 0 && n % a === 0 && n / a <= 20) return true;
       for (const limit of grounded.limits) if (Math.abs(a - limit) === n) return true;
     }
     return false;

@@ -323,12 +323,16 @@ export function loadRestaurants(): Map<string, DatasetRestaurant> {
   return new Map(list.map((r) => [r.id, r]));
 }
 
-/** The 40 dataset intents, plus our 5 Hinglish ones (ids 101-105) when asked for. */
-export function loadIntents(options: { hinglish?: boolean } = {}): Intent[] {
+/**
+ * The 40 dataset intents, plus our 5 Hinglish ones (ids 101-105) when asked for, plus the
+ * ones made from 👎 feedback (ids 201+, npm run feedback:export) with EVAL_FEEDBACK=1.
+ */
+export function loadIntents(options: { hinglish?: boolean; feedback?: boolean } = {}): Intent[] {
   const base = JSON.parse(readFileSync(`${DATA_DIR}/intents.json`, "utf8")) as Intent[];
-  if (!options.hinglish) return base;
-  const extra = JSON.parse(readFileSync(resolve(ROOT, "packages/evals/intents.hinglish.json"), "utf8")) as Intent[];
-  return [...base, ...extra];
+  const hinglish = options.hinglish ? (JSON.parse(readFileSync(resolve(ROOT, "packages/evals/intents.hinglish.json"), "utf8")) as Intent[]) : [];
+  const feedbackFile = resolve(ROOT, "packages/evals/intents.feedback.json");
+  const feedback = options.feedback && existsSync(feedbackFile) ? (JSON.parse(readFileSync(feedbackFile, "utf8")) as Intent[]) : [];
+  return [...base, ...hinglish, ...feedback];
 }
 
 /** Starts the Twiggy API in this process with a fresh in-memory database and the real dataset. */
@@ -437,7 +441,9 @@ async function main() {
 
   // --hinglish (or EVAL_HINGLISH=1) adds the 5 Hinglish intents (101-105); --ids 101,102 picks them.
   const hinglish = process.argv.includes("--hinglish") || process.env.EVAL_HINGLISH === "1" || /\b10[1-5]\b/.test(String(arg("ids") ?? process.env.EVAL_IDS ?? ""));
-  let intents = loadIntents({ hinglish });
+  // EVAL_FEEDBACK=1 adds the intents made from 👎 replies (ids 201+); --ids 201 picks one.
+  const feedback = process.argv.includes("--feedback") || process.env.EVAL_FEEDBACK === "1" || /\b2\d\d\b/.test(String(arg("ids") ?? process.env.EVAL_IDS ?? ""));
+  let intents = loadIntents({ hinglish, feedback });
   const ids = arg("ids")?.split(",").map(Number);
   if (ids) intents = intents.filter((i) => ids.includes(i.id));
   const limit = Number(arg("limit") ?? intents.length);

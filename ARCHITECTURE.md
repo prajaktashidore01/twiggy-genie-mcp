@@ -73,6 +73,7 @@ erDiagram
   group_orders ||--o{ group_order_members : has
   group_order_members ||--o{ group_order_items : adds
   group_orders ||--o{ order_confirmations : "previewed as"
+  users ||--o{ feedback : rates
 ```
 
 - **users**: profile used by every rule: `diet` (veg, jain, eggetarian, nonveg), `allergens`, `city`, `budget`. Eval users (from `POST /api/eval/token`) have no password.
@@ -82,6 +83,8 @@ erDiagram
 - **orders**: references exactly one confirmation (`UNIQUE`), so a preview can become at most one order.
 - **order_events**: every status change, used for tracking and the live timeline.
 - **group_orders / group_order_members / group_order_items**: a shared order. Each item belongs to the member who added it; the group has its own `version`, which a group preview stores in place of a cart version.
+
+- **feedback**: 👍/👎 on Genie's replies, one row per reply (`UNIQUE (user_id, turn_id)`), with what was asked, the reply, the tools used, an optional note and the user's profile at the time. 👎 rows become draft eval intents (`npm run feedback:export`).
 
 Money is whole rupees (integers); times are `timestamptz`.
 
@@ -131,6 +134,7 @@ The model can't talk its way past either lock: one is a database row, the other 
 | Price limit said in the chat | `packages/agent/src/gate.ts` | `statedLimit()` reads "under 300", "within ₹450", "max 400", "250 tak", "300 ke andar", "350 से कम" (not times or counts). The server only knows the profile budget, so Genie's gate refuses an order above the stated limit until Genie said how much over it is and the user still agreed. |
 | Nothing invented | `services/catalog.ts`, `services/cart.ts`, evals | An empty search tells the model not to name anything it hasn't seen in a tool result; an unknown dish id is refused with where real ids come from. The evals fail a conversation with a made-up id or restaurant. |
 | Grounded prices | `packages/agent/src/agent.ts` | `ungroundedPrices()` checks every ₹ amount in a reply against money fields in tool results, past orders, the budget and the user's words. A made-up price (food the model never searched for) triggers one correction pass that searches and answers again. |
+| Fuzzy search can't widen what's allowed | `domain/fuzzy.ts`, `services/catalog.ts` | Only query words on no menu are rewritten, to a menu word within one or two typing edits; every diet, allergy, price, spice and time filter still runs on each dish afterwards. The change is reported in `spelling_matched`. |
 | Substitutes named | `services/catalog.ts`, `packages/agent/src/agent.ts` | Search returns `exact_matches` and a note when results only partly match the query; `substitutionNote()` adds a sentence if Genie put a partial match in the cart without saying so. |
 | The cart matches the question | `packages/agent/src/agent.ts` | `confirmsWrongCart()`: a "Shall I place it?" without a preview that turn is checked against the real cart (`view_cart`); an empty cart or a different total triggers one correction pass. |
 | Preview before "Shall I place it?" | `packages/agent/src/agent.ts` | If a turn changed the cart and ended without `preview_order`, `previewIfMissing()` makes the preview, so the user's yes has a real confirmation id behind it. |
@@ -209,4 +213,4 @@ Local development and every test run use PGlite (Postgres compiled to WebAssembl
 | Limits | Per user: 240 MCP calls a minute; per IP: sign-up and test-token limits. |
 | Known limit | Live tracking (`orderEvents`) is in one instance's memory. Several instances need Postgres `LISTEN/NOTIFY` or Redis pub/sub. |
 
-Roadmap: search cache per city and filters, `LISTEN/NOTIFY` for tracking, OAuth for MCP, OpenTelemetry traces of tool calls, reply feedback that feeds the eval set, and semantic dish search.
+Roadmap: search cache per city and filters, `LISTEN/NOTIFY` for tracking, OAuth for MCP, OpenTelemetry traces of tool calls, and neural embeddings for dish search (meanings, not only spellings). Fuzzy search costs nothing extra: word vectors are cached, and only query words on no menu are compared, against under 100 distinct menu words per city.

@@ -15,7 +15,8 @@
     "test": "npm test -w packages/agent && npm test -w packages/evals && npm test -w apps/api",
     "typecheck": "npm run typecheck -w packages/agent && npm run typecheck -w packages/evals && npm run typecheck -w apps/api && npm run typecheck -w apps/web",
     "evals": "npm run evals -w packages/evals --",
-    "traps": "npm run traps -w packages/evals --"
+    "traps": "npm run traps -w packages/evals --",
+    "feedback:export": "npm run feedback:export -w apps/api"
   },
   "engines": {
     "node": ">=20"

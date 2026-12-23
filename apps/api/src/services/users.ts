@@ -31,7 +31,7 @@ export const evalProfileSchema = z.object({
   diet: z.enum(["veg", "jain", "eggetarian", "nonveg"]),
   allergens: z.array(z.string()).default([]),
   city: z.string().trim().min(1),
-  budget: z.number().positive().default(500),
+  budget: z.number().positive().max(10_000_000).default(500),
   address: z.string().optional(),
   lat: z.number().optional(),
   lng: z.number().optional(),
@@ -105,6 +105,12 @@ export async function updateProfile(db: Db, userId: string, input: ProfileInput)
     ...current,
     ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)),
   } as User;
+  // Moving to another city makes the old coordinates wrong (a 900 km "delivery"): drop them
+  // unless new ones came with the change.
+  if (input.city !== undefined && input.city !== current.city && input.lat === undefined && input.lng === undefined) {
+    next.lat = null;
+    next.lng = null;
+  }
   const [user] = await db.query<User>(
     `UPDATE users SET name=$2, address=$3, city=$4, lat=$5, lng=$6, diet=$7, allergens=$8, budget=$9
      WHERE id = $1 RETURNING ${USER_COLUMNS}`,
@@ -127,7 +133,7 @@ export async function createEvalUser(db: Db, input: z.infer<typeof evalProfileSc
       input.lng ?? null,
       input.diet,
       normalizeAllergens(input.allergens),
-      Math.round(input.budget),
+      Math.max(1, Math.round(input.budget)),
     ],
   );
   return { user, token: issueToken(user.id) };

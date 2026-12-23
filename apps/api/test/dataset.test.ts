@@ -271,3 +271,48 @@ describe("search filters on the real dataset (M2)", () => {
   });
 });
 
+
+describe("fuzzy vector search on the real menus", () => {
+  it("'biriyani' finds biryani, says so, and counts as an exact match", async () => {
+    const s = await mcpAs({ diet: "nonveg", allergens: [], city: "Hyderabad", budget: 1000 });
+    const res = await s.call("search_restaurants", { query: "chicken biriyani" });
+    assert.ok(res.data.total > 0);
+    assert.deepEqual(res.data.spelling_matched, [{ you_typed: "biriyani", searched_for: "biryani" }]);
+    assert.ok(res.data.exact_matches > 0);
+    assert.equal(res.data.note, undefined);
+    assert.ok(res.data.results[0].matching_dishes.some((d: any) => /chicken biryani/i.test(d.name)));
+    await s.close();
+  });
+
+  it("a fuzzy match never shows a dish the user can't have", async () => {
+    // "chiken" becomes chicken, but a veg user still sees no chicken.
+    const veg = await mcpAs({ diet: "veg", allergens: [], city: "Bengaluru" });
+    const chicken = await veg.call("search_restaurants", { query: "chiken", limit: 20 });
+    assert.deepEqual(chicken.data.spelling_matched, [{ you_typed: "chiken", searched_for: "chicken" }]);
+    for (const r of chicken.data.results) for (const d of r.matching_dishes) assert.equal(dishRawById.get(d.dish_id)!.veg_type, "veg", d.name);
+    await veg.close();
+    // "panner" becomes paneer, but a dairy allergy still hides every paneer dish.
+    const dairy = await mcpAs({ diet: "veg", allergens: ["dairy"], city: "Bengaluru" });
+    const paneer = await dairy.call("search_restaurants", { query: "panner", limit: 20 });
+    for (const r of paneer.data.results ?? []) for (const d of r.matching_dishes) assert.ok(!dishRawById.get(d.dish_id)!.allergens.includes("dairy"), d.name);
+    assert.ok(paneer.data.hidden_for_your_diet_or_allergies > 0);
+    await dairy.close();
+  });
+
+  it("a dish that isn't on any menu is not rewritten, and FUZZY_SEARCH=false turns it off", async () => {
+    const s = await mcpAs({ diet: "veg", allergens: [], city: "Bengaluru" });
+    const pizza = await s.call("search_restaurants", { query: "pizza" });
+    assert.equal(pizza.data.spelling_matched, undefined);
+    config.fuzzySearch = false;
+    try {
+      const off = await s.call("search_restaurants", { query: "paneer biriyani" });
+      assert.equal(off.data.spelling_matched, undefined);
+      assert.equal(off.data.exact_matches, 0);
+    } finally {
+      config.fuzzySearch = true;
+    }
+    await s.close();
+  });
+});
+
+const dishRawById = new Map(raw.dishes.map((d) => [d.id, d]));

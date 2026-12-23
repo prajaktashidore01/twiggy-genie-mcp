@@ -239,8 +239,8 @@ export default function GroupPage() {
 
         <section aria-label="Everyone's order" aria-live="polite">
           <h2>Everyone's order</h2>
-          {group?.members.map((m) => (
-            <div className="member" key={m.name + String(m.is_you)}>
+          {group?.members.map((m, i) => (
+            <div className="member" key={`${i}-${m.name}`}>
               <strong>
                 {m.is_you ? "You" : m.name}
                 {m.is_host ? " (host)" : ""}

@@ -7,6 +7,7 @@ import { AppError, type User } from "../domain/types.js";
 import { addToCart, clearCart, viewCart } from "../services/cart.js";
 import { getMenu, searchRestaurants } from "../services/catalog.js";
 import { addDemoHistory } from "../services/demo.js";
+import { deleteFeedback, feedbackSchema, feedbackStats, saveFeedback } from "../services/feedback.js";
 import { userContext } from "../services/context.js";
 import { createGroupOrder, joinGroupOrder, previewGroupOrder, setGroupItem, viewGroupOrder } from "../services/groups.js";
 import { orderEvents, type OrderEvent } from "../services/events.js";
@@ -73,6 +74,7 @@ const searchQuery = z.object({
   city: z.string().max(60).optional(),
   include_closed: z.enum(["true", "false"]).optional(),
   limit: z.coerce.number().int().min(1).max(20).optional(),
+  sort_by: z.enum(["best", "price", "rating", "eta"]).optional(),
 });
 
 const cartItemBody = z.object({
@@ -164,6 +166,7 @@ export function apiRouter(db: Db): Router {
         city: q.city,
         includeClosed: q.include_closed === "true",
         limit: q.limit,
+        sortBy: q.sort_by,
       }),
     );
   }));
@@ -221,6 +224,21 @@ export function apiRouter(db: Db): Router {
     res.json(await getOrder(db, req.user!, String(req.params.id)));
   }));
 
+  // ---- Feedback: 👍/👎 on Genie's replies ----
+  const feedbackLimit = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: "draft-8", legacyHeaders: false });
+  router.post("/feedback", feedbackLimit, auth, wrap(async (req, res) => {
+    res.status(201).json(await saveFeedback(db, req.user!, feedbackSchema.parse(req.body)));
+  }));
+
+  router.delete("/feedback/:turnId", feedbackLimit, auth, wrap(async (req, res) => {
+    res.json(await deleteFeedback(db, req.user!, String(req.params.turnId)));
+  }));
+
+  // Counts only (no one's messages): helpful rate overall and for the last 7 days.
+  router.get("/feedback/stats", auth, wrap(async (_req, res) => {
+    res.json(await feedbackStats(db));
+  }));
+
   router.post("/orders/:id/cancel", auth, wrap(async (req, res) => {
     const body = z.object({ reason: z.string().max(200).optional() }).parse(req.body ?? {});
     res.json(await cancelOrder(db, req.user!, String(req.params.id), body.reason));
@@ -241,6 +259,14 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
   }
   if (error && typeof error === "object" && "type" in error && error.type === "entity.parse.failed") {
     res.status(400).json({ error: { code: "BAD_JSON", message: "The request body is not valid JSON.", details: null } });
+    return;
+  }
+  // The request's own fault, not ours: too large, a malformed URL, or text Postgres can't store
+  // (a null byte). Anything else is a real 500.
+  const known = (error ?? {}) as { status?: number; code?: string };
+  if (known.code === "22021" || (known.status && known.status >= 400 && known.status < 500)) {
+    const status = known.status ?? 400;
+    res.status(status).json({ error: { code: status === 413 ? "TOO_LARGE" : "BAD_REQUEST", message: status === 413 ? "The request is too large." : "Invalid input.", details: null } });
     return;
   }
   console.error(error);

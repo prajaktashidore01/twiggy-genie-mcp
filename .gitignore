@@ -13,3 +13,5 @@ coverage/
 .DS_Store
 # TypeScript build caches
 *.tsbuildinfo
+# drafts made from 👎 feedback hold real users' messages: this repo is public
+packages/evals/intents.feedback.json

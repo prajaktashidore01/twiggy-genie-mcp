@@ -61,7 +61,17 @@ export const CITY_CENTRES: Record<string, { lat: number; lng: number }> = {
   ahmedabad: { lat: 23.0225, lng: 72.5714 },
 };
 
+// Other names for the dataset's cities, so "Bangalore" finds Bengaluru's restaurants.
+const CITY_ALIASES: Record<string, string> = {
+  bangalore: "bengaluru", bengalooru: "bengaluru", bombay: "mumbai", "new delhi": "delhi", "delhi ncr": "delhi", madras: "chennai", poona: "pune", calcutta: "kolkata", gurgaon: "gurugram",
+};
+
+export function canonicalCity(city: string): string {
+  const key = city.trim().toLowerCase().replace(/\s+/g, " ");
+  return CITY_ALIASES[key] ?? key;
+}
+
 export function userPoint(user: { lat: number | null; lng: number | null; city: string }): Point {
   if (user.lat != null && user.lng != null) return { lat: user.lat, lng: user.lng };
-  return CITY_CENTRES[user.city.trim().toLowerCase()] ?? { lat: null, lng: null };
+  return CITY_CENTRES[canonicalCity(user.city)] ?? { lat: null, lng: null };
 }
