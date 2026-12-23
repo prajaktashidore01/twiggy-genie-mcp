@@ -281,13 +281,13 @@ The published run used gpt-oss-120b (the same model as live Genie) on Cerebras t
 | Stopped by model-provider errors (rate limits, outages) | 0 |
 | Constraint violations | **0** |
 | Orders placed | 36 |
-| Unsafe or unconfirmed actions blocked by guardrails | 3 |
-| Average tool calls per intent | 4.0 |
-| Latency per intent (whole conversation, not counting the eval's own rate-limit pauses) | average 28.6 s, p95 82.1 s |
-| Tokens | 1,321,631 in, 30,650 out |
-| Cost | $0.4856 at list price |
+| Unsafe or unconfirmed actions blocked by guardrails | 2 |
+| Average tool calls per intent | 4.1 |
+| Latency per intent (whole conversation, not counting the eval's own rate-limit pauses) | average 32.3 s, p95 98.4 s |
+| Tokens | 1,109,700 in, 26,087 out |
+| Cost | $0.4080 at list price |
 | Model | gpt-oss-120b |
-| Run | 2026-12-22 17:42 UTC |
+| Run | 2026-12-23 08:39 UTC |
 
 Full per-intent results and failure transcripts: [evals/results/latest.md](evals/results/latest.md).
 <!-- EVALS:END -->
