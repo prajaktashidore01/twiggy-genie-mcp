@@ -149,7 +149,9 @@ export function compactForModel(name: string, data: Row): unknown {
       results,
       more_restaurants: Math.max(0, Number(data.total ?? 0) - results.length) || undefined,
       hidden_for_diet_or_allergies: data.hidden_for_your_diet_or_allergies,
-      // only when nothing matched: which single filter to relax
+      // 0: only partial matches for the query (no dish has every word)
+      exact_matches: data.exact_matches,
+      // nothing matched (which single filter to relax), or only partial matches
       note: data.note,
       try_without: data.try_without,
     });

@@ -170,12 +170,13 @@ Group orders add four more tools on top of the required eight: `start_group_orde
 - **Confirmation:** `place_order` takes no items or prices, only a confirmation id from `preview_order`, bound to the user and the cart version, single use, locked with `SELECT ... FOR UPDATE` so two racing calls can't both succeed.
 - **Nothing invented:** when a search finds nothing, the server's reply says so and tells the model not to name anything it hasn't seen in a tool result; an unknown dish id is refused (`DISH_NOT_FOUND`) with where real ids come from. The evals fail any conversation that uses a made-up id or lists a restaurant that doesn't exist.
 
-Genie adds four rules of its own in code (`packages/agent`), on top of the server's:
+Genie adds five rules of its own in code (`packages/agent`), on top of the server's:
 
 - **Price limits said in the chat:** "under 300", "within ₹450", "250 tak", "300 ke andar", "350 से कम" (not "under 30 minutes"). The server only knows the profile budget, so Genie's gate refuses `place_order` above a limit the user stated unless Genie told them how much over it is and they still said yes.
 - **A yes only counts after a preview:** the latest message must be an explicit yes (English, Hinglish or Hindi) given after the latest preview, for that preview's confirmation id; two separate yeses above ₹2,000.
 - **Preview safety net:** if a turn changed the cart but the model forgot `preview_order` before asking "Shall I place it?", the agent makes the preview itself, so the user always sees a real ticket. Nothing is ordered without the yes.
 - **Grounding check:** every ₹ amount in Genie's reply must come from a tool result, a past order, the budget or the user's own words (or be a quantity or a gap to a limit). If the model offers food it never searched for, the agent runs one correction pass in the same turn: search, then answer with real options. The trace shows "Checked Genie's answer".
+- **Substitutes are named:** search reports `exact_matches`; when nothing has every word of what the user asked for ("paneer pakora") and Genie picks a partial match, the reply must say so. If it doesn't, the agent adds the sentence itself: "There's no paneer pakora on the menu here, so Kadai Paneer is the closest match."
 
 ## REST API
 

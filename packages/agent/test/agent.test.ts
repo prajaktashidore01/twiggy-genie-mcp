@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { streamText } from "ai";
 import { startHarness, type Harness } from "../../../apps/api/test/helpers";
-import { groundedPrices, runTurn, ungroundedPrices, type AgentEvent } from "../src/agent";
+import { groundedPrices, runTurn, substitutionNote, ungroundedPrices, type AgentEvent } from "../src/agent";
 import { BusyError, createModel, DailyLimitError, modelConfigFromEnv } from "../src/model";
 import { lastTool, scriptedModel, toolOutputs, type ScriptedCall } from "../src/testing";
 
@@ -54,6 +54,28 @@ describe("runTurn", () => {
     assert.match(turn.reply, /^Let me check what's actually available/);
     assert.ok(turn.history.some((m) => m.role === "user" && JSON.stringify(m.content).includes("[Genie check]")));
     assert.equal((await orders(token)).length, 0);
+  });
+
+  it("names a substitute as one: no paneer pakora, so it says Kadai Paneer is the closest", async () => {
+    const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const run = (reply: string) =>
+      runTurn({
+        history: [],
+        userText: "order paneer pakora",
+        token,
+        mcpUrl: `${h.url}/mcp`,
+        model: scripted([
+          () => ({ calls: [call("search_restaurants", { query: "paneer pakora" })] }),
+          (m) => ({ calls: [call("add_to_cart", { dish_id: lastTool(m).results[0].dishes[0].dish_id, quantity: 1, mode: "set" })] }),
+          () => ({ calls: [call("preview_order", {})] }),
+          () => ({ text: reply }),
+        ]),
+      });
+    const silent = await run("Order from Chaat House 49: 1 × Kadai Paneer. Shall I place it?");
+    assert.match(silent.reply, /There's no paneer pakora on the menu here, so .+ is the closest match/);
+    assert.match(JSON.stringify(silent.history.at(-1)), /closest match/, "the next turn sees it too");
+    const honest = await run("No paneer pakora here; the closest is Kadai Paneer. Shall I place it?");
+    assert.doesNotMatch(honest.reply, /\(There's no/);
   });
 
   it("leaves honest replies alone: the user's own numbers and the budget are fine", async () => {
@@ -721,5 +743,16 @@ describe("grounding check: prices", () => {
   it("ignores numbers in fields that aren't money", () => {
     // 33 (minutes) and 4.3 (rating) must not make ₹330 or ₹99 look grounded
     assert.deepEqual(ungroundedPrices("₹330 or ₹99", grounded), [330, 99]);
+  });
+});
+
+describe("substitutes are named", () => {
+  const search = (exact: number) => ({ name: "search_restaurants", args: { query: "paneer pakora" }, ok: true, data: { exact_matches: exact } });
+  const added = { name: "add_to_cart", args: { dish_id: "D1" }, ok: true, data: { items: [{ dish_id: "D1", name: "Kadai Paneer (Combo)" }] } };
+  it("adds a sentence only when the reply hides the swap", () => {
+    assert.match(substitutionNote([search(0), added], "Kadai Paneer, ₹184. Shall I place it?")!, /no paneer pakora/);
+    assert.equal(substitutionNote([search(0), added], "No pakora here, Kadai Paneer is closest."), null);
+    assert.equal(substitutionNote([search(3), added], "Kadai Paneer, ₹184."), null, "an exact match existed");
+    assert.equal(substitutionNote([added], "Kadai Paneer"), null, "no search this turn");
   });
 });

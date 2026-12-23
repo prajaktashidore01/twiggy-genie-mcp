@@ -254,6 +254,13 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
 
     const { finishReason, stepText } = out;
     if (finishReason !== "tool-calls") await previewIfMissing(connection, result, onEvent);
+    // A substitute must be named as one: "no paneer pakora here, Kadai Paneer is the closest".
+    const disclosure = finishReason !== "tool-calls" ? substitutionNote(result.toolCalls, out.turnText) : null;
+    if (disclosure) {
+      onEvent({ type: "text", delta: `\n\n${disclosure}` });
+      appendToLastAssistant(result.history, `\n\n${disclosure}`);
+      out.stepText += `\n\n${disclosure}`;
+    }
     if (finishReason === "tool-calls") {
       // Stopped by the step limit while still calling tools.
       const fallback = "Sorry, that took more steps than I can do in one go. Could you tell me a bit more about what you'd like?";
@@ -261,12 +268,45 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       onEvent({ type: "text", delta: streamedText ? `\n\n${fallback}` : fallback });
       result.reply = fallback;
     } else {
-      result.reply = stepText;
+      result.reply = out.stepText;
     }
     return result;
   } finally {
     await connection.close().catch(() => {});
   }
+}
+
+const QUERY_STOPWORDS = new Set(["the", "and", "with", "some", "something", "food", "dish", "order", "for", "want", "please", "veg", "vegetarian", "jain", "spicy", "mild", "light", "cheap", "quick", "good", "nice", "best", "lunch", "dinner", "breakfast", "snack", "snacks"]);
+const queryWords = (q: string) => q.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !QUERY_STOPWORDS.has(w));
+
+/**
+ * When this turn's search found no exact match for the dish asked for (exact_matches 0) and
+ * the dish put in the cart lacks words of it, the reply must say it's a substitute. If it
+ * doesn't mention the missing word anywhere, this returns the sentence to add.
+ */
+export function substitutionNote(calls: TurnResult["toolCalls"], replyText: string): string | null {
+  const search = [...calls].reverse().find((c) => c.ok && c.name === "search_restaurants" && typeof c.args.query === "string" && c.data?.exact_matches === 0);
+  const added = [...calls].reverse().find((c) => c.ok && c.name === "add_to_cart");
+  if (!search || !added) return null;
+  const query = String(search.args.query).trim();
+  const items = ((added.data?.items ?? []) as { dish_id?: string; name?: string }[]);
+  const dish = items.find((i) => i.dish_id === added.args.dish_id)?.name ?? items.at(-1)?.name;
+  if (!dish) return null;
+  const missing = queryWords(query).filter((w) => !dish.toLowerCase().includes(w));
+  const text = replyText.toLowerCase();
+  if (!missing.length || missing.some((w) => text.includes(w))) return null;
+  return `(There's no ${query} on the menu here, so ${dish} is the closest match. Say "change something" if you'd like something else.)`;
+}
+
+/** Adds text to Genie's last message in the history, so the next turn sees what the user saw. */
+function appendToLastAssistant(history: ModelMessage[], text: string): void {
+  const last = history.at(-1);
+  if (!last || last.role !== "assistant") {
+    history.push({ role: "assistant", content: text.trim() });
+    return;
+  }
+  if (typeof last.content === "string") last.content += text;
+  else last.content = [...last.content, { type: "text", text }];
 }
 
 // Keys whose numbers are money: a price Genie may repeat comes from one of these.

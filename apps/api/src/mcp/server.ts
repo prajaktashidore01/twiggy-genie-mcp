@@ -162,7 +162,8 @@ export function buildMcpServer(db: Db, userId: string): McpServer {
         total: z.number(),
         hidden_for_your_diet_or_allergies: z.number(),
         results: z.array(restaurantOut.extend({ matching_dishes: z.array(dishOut), matching_dish_count: z.number() })),
-        note: z.string().optional().describe("Only when nothing matched: why, and what to try"),
+        exact_matches: z.number().optional().describe("With a query: dishes that have every word of it. 0 means the results are only partial matches"),
+        note: z.string().optional().describe("When nothing matched (why, and what to try), or when the results only partly match the query"),
         try_without: z
           .array(z.object({ filter: z.string(), results: z.number() }))
           .optional()

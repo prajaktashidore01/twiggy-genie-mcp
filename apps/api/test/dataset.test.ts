@@ -185,6 +185,20 @@ describe("search filters on the real dataset (M2)", () => {
   const restaurantById = new Map(raw2.restaurants.map((r) => [r.id, r]));
   const dishRaw = new Map(raw2.dishes.map((d) => [d.id, d]));
 
+  it("says when a query only partly matches: no paneer pakora exists, so paneer dishes are partial matches", async () => {
+    const s = await mcpAs({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const partial = await s.call("search_restaurants", { query: "paneer pakora" });
+    assert.ok(partial.data.total > 0);
+    assert.equal(partial.data.exact_matches, 0);
+    assert.match(partial.data.note, /isn't available and this is the closest match/);
+    const exact = await s.call("search_restaurants", { query: "kadai paneer" });
+    assert.ok(exact.data.exact_matches > 0);
+    assert.equal(exact.data.note, undefined);
+    const noQuery = await s.call("search_restaurants", { max_price: 300 });
+    assert.equal(noQuery.data.exact_matches, undefined);
+    await s.close();
+  });
+
   it("every result meets every filter at once: veg, cuisine, price, rating, spice and ETA", async () => {
     const s = await mcpAs({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 2000 });
     const filters = { veg_only: true, cuisine: "north indian", max_price: 350, min_rating: 4, min_spice: 2, max_eta_minutes: 40, limit: 20 };

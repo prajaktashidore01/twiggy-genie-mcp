@@ -104,6 +104,10 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
     const haystack = `${restaurantText} ${dish.name} ${dish.cuisine} ${dish.category}`.toLowerCase();
     return queryTokens.filter((t) => haystack.includes(t)).length;
   };
+  // A dish that itself has every query word ("paneer pakora" in its name, cuisine or category),
+  // as opposed to a partial match ("Kadai Paneer" for "paneer pakora").
+  const exact = (dish: Dish) => queryTokens.every((t) => `${dish.name} ${dish.cuisine} ${dish.category}`.toLowerCase().includes(t));
+  let exactMatches = 0;
   const cuisine = filters.cuisine?.trim().toLowerCase();
   let hidden = 0;
   const results = [];
@@ -140,6 +144,7 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
       matching.splice(0, matching.length, ...quick);
     }
     if (!matching.length) continue;
+    exactMatches += matching.filter(exact).length;
 
     // The restaurant's ETA is worked out from the dishes that are actually shown.
     const prep = median(matching.map((d) => d.prep_minutes));
@@ -165,6 +170,12 @@ async function searchCore(db: Db, user: User, filters: SearchFilters, now: Date)
     total: results.length,
     results: results.slice(0, limit).map(({ match_score: _score, ...r }) => r),
     hidden_for_your_diet_or_allergies: hidden,
+    ...(queryTokens.length ? { exact_matches: exactMatches } : {}),
+    ...(queryTokens.length && exactMatches === 0 && results.length
+      ? {
+          note: `No dish matches every word of "${filters.query}": these are partial matches. If you pick one, tell the user plainly that "${filters.query}" isn't available and this is the closest match.`,
+        }
+      : {}),
   };
   return found;
 }
