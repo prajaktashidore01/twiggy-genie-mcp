@@ -4,6 +4,7 @@ import { config } from "../src/config.js";
 import { cancelOrder, getOrder, previewOrder } from "../src/services/orders.js";
 import { getUser, verifyToken } from "../src/services/users.js";
 import { startHarness, type Harness } from "./helpers.js";
+import { orderChecks } from "../src/services/orders.js";
 
 const VEG_PEANUT = { diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 };
 const NONVEG = { diet: "nonveg", allergens: [], city: "Bengaluru", budget: 5000 };
@@ -172,6 +173,22 @@ describe("confirmation flow", () => {
     assert.equal(results.filter((r) => r.status === 201).length, 1);
     const orders = (await h.call("GET", "/api/orders", token)).body.orders;
     assert.equal(orders.length, 1);
+  });
+
+  it("the preview says which checks the order passed (the ticket's 'why this')", async () => {
+    const token = await h.evalToken({ ...NONVEG, budget: 1000 });
+    await h.call("POST", "/api/cart/items", token, { dish_id: "D001", quantity: 1 });
+    const preview = (await h.call("POST", "/api/orders/preview", token)).body;
+    assert.ok(preview.checks.includes("Within your ₹1000 budget"), JSON.stringify(preview.checks));
+    assert.ok(preview.checks.some((c: string) => c.startsWith("Restaurant rated")));
+    assert.deepEqual(orderChecks({ diet: "jain", allergens: ["groundnut", "fish"], budget: 250 }, 4.3, 228), [
+      "Jain-friendly",
+      "No fish",
+      "No peanut",
+      "Within your ₹250 budget",
+      "Restaurant rated 4.3",
+    ]);
+    assert.ok(!orderChecks({ diet: "nonveg", allergens: [], budget: 200 }, null, 300).some((c) => /budget|rated|Vegetarian/.test(c)));
   });
 
   it("needs the user's agreement to go over their budget", async () => {

@@ -68,6 +68,40 @@ export function CartPanel({ cart, flashKey, onClear }: { cart: Cart | null; flas
   );
 }
 
+export interface PastOrder {
+  order_id: string;
+  restaurant_name: string;
+  status: string;
+  total: number;
+  items: { name: string; quantity: number }[];
+}
+
+/** The last few orders, each with a one-tap "Order again" that asks Genie to repeat it. */
+export function RecentOrders({ orders, busy, onReorder }: { orders: PastOrder[]; busy: boolean; onReorder(order: PastOrder): void }) {
+  const shown = orders.filter((o) => o.status !== "CANCELLED").slice(0, 3);
+  if (!shown.length) return null;
+  return (
+    <section className="panel">
+      <h2>Order again</h2>
+      <ul className="recent">
+        {shown.map((o) => (
+          <li key={o.order_id}>
+            <div>
+              <span className="recent-what">{o.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}</span>
+              <span className="empty">
+                {o.restaurant_name}, ₹{o.total}
+              </span>
+            </div>
+            <button className="btn btn-quiet" onClick={() => onReorder(o)} disabled={busy} aria-label={`Order again from ${o.restaurant_name}`}>
+              Again
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function OrderPanel({ order }: { order: Order | null }) {
   if (!order) return null;
   const cancelled = order.status === "CANCELLED";

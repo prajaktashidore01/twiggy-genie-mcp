@@ -179,6 +179,8 @@ Genie adds six rules of its own in code (`packages/agent`), on top of the server
 - **Substitutes are named:** search reports `exact_matches`; when nothing has every word of what the user asked for ("paneer pakora") and Genie picks a partial match, the reply must say so. If it doesn't, the agent adds the sentence itself: "There's no paneer pakora on the menu here, so Kadai Paneer is the closest match."
 - **The cart matches the question:** if Genie asks "Shall I place it?" without previewing that turn, the agent looks at the real cart; when it's empty or its total isn't the price Genie quoted, one correction pass puts the described dish in the cart and previews it.
 
+**In the app:** one-tap moments on the empty chat ("Movie night for 4", "Rainy evening", "Feeling unwell", "Office lunch for 6"…); a **Why this** line on every order ticket listing the checks the order passed (diet, allergies avoided, budget, rating), straight from the server's preview; a **Cheaper option** button on the ticket; and **Order again** on recent orders. Group sizes ("for 4") set quantities, with every money rule applied to the total.
+
 **Two restaurants in one request** ("biryani from one place and a dosa from another") become two orders, one after the other, like any delivery app: Genie previews the first, places it after the user's yes, then previews the second for its own yes. A cart holds one restaurant, the server's error explains this instead of suggesting `replace_cart`, and the gate holds a second `place_order` that tries to ride on the first yes.
 
 Model errors that arrive mid-stream before anything is shown (a malformed tool call reported by Groq) are retried like any other failed call, so the user never sees them.
@@ -241,6 +243,22 @@ Also from the good-to-haves: streaming replies with a tool trace (G1), "your usu
 - **API + MCP server:** Render (free web service, Singapore), Postgres on Neon (Singapore). The API seeds the dataset by itself on first start against an empty database. Settings: `DATABASE_URL`, `JWT_SECRET`, `NODE_ENV=production`, `PUBLIC_URL`.
 - **Genie:** Vercel, root directory `apps/web`. `NEXT_PUBLIC_API_URL` must be a **Config** (not Secret) variable, because it is built into the browser code. The `LLM_*` keys are Secrets and stay on the server: `LLM_*` for Groq, `LLM_BACKUP_*` for Gemini, `LLM_BACKUP2_*` for Cerebras.
 - **Keep-awake:** `.github/workflows/keep-alive.yml` pings `/api/health` every 10 minutes, so nobody waits for a sleeping free-tier server.
+
+## Cost and scale
+
+**Cost per conversation, measured.** The 45-intent eval used 1,321,631 input and 30,650 output tokens: about **29,000 in and 700 out per conversation** (a whole ordering chat, about 4 tool calls). At Groq's gpt-oss-120b price ($0.33 / $0.71 per million) that is **about $0.01, under ₹1, per conversation**. What keeps it low: tool results are trimmed before the model sees them, older turns are shortened, and a turn stops after 8 steps.
+
+**How it scales.**
+
+- **The API and MCP server are stateless.** Each `/mcp` request builds a server for the user from the bearer token; there are no sessions. More traffic means more instances behind a load balancer.
+- **The database does the locking.** Carts, confirmations and orders live in Postgres (Neon); single-use confirmation ids are locked with `SELECT … FOR UPDATE`, so two instances can't place the same order twice.
+- **Abuse limits are per user:** 240 MCP calls a minute, and separate limits for sign-up and test tokens.
+- **No single model is a single point of failure:** Groq, then Gemini, then Cerebras, each with its own quota.
+- **Known limit:** live tracking pushes status changes from one instance's memory. With several instances this needs a shared channel (Postgres `LISTEN/NOTIFY` or Redis pub/sub).
+
+**Roadmap for production.** Cache search results per city and filters (menus change slowly); move live tracking to `LISTEN/NOTIFY`; OAuth for MCP, so Claude's own connector settings can sign users in; traces of every tool call (the AI SDK supports OpenTelemetry); a thumbs-up/down on replies, with failures added to the eval set; and semantic dish search ("fritters" finding pakoras).
+
+**Business impact.** Ordering moves into any AI assistant the user already has (Claude, Cursor, or Twiggy's own Genie), not only Twiggy's app. Because the rules are enforced in code, no client can order a dish that breaks a user's allergy or diet, or order without their yes; the evals check this on every change.
 
 ## Data
 

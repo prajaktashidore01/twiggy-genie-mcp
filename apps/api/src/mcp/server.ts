@@ -278,6 +278,7 @@ export function buildMcpServer(db: Db, userId: string): McpServer {
           .describe("What the user must explicitly agree to; pass these as acknowledged to place_order only after they do"),
         over_budget: z.boolean().describe("Total is above the user's budget: tell them before asking for a yes"),
         budget: z.number(),
+        checks: z.array(z.string()).optional().describe("Checks this order passed (diet, allergies avoided, budget, rating), for a 'why this' line"),
         message_for_user: z.string(),
         instructions_for_agent: z.string(),
       },

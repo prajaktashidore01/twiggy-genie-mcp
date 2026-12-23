@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentEvent, ChatMessage } from "@twiggy/agent";
 import { Prose } from "@/components/Prose";
-import { CartPanel, OrderPanel, type Cart, type Order } from "@/components/SidePanel";
+import { CartPanel, OrderPanel, RecentOrders, type Cart, type Order, type PastOrder } from "@/components/SidePanel";
 import { Ticket, type Preview } from "@/components/Ticket";
 import { Topbar } from "@/components/Topbar";
 import { Trace, type TraceRow } from "@/components/Trace";
@@ -24,11 +24,16 @@ interface UiMessage {
   done: boolean;
 }
 
-const SUGGESTIONS = [
-  "Something spicy under ₹300 that arrives in 30 minutes",
-  "A light Jain lunch",
-  "Chicken biryani for two",
-  "What's my order status?",
+// "Moments": one tap starts a real request, and each one exercises a different part of Genie.
+const MOMENTS: { label: string; prompt: string }[] = [
+  { label: "Movie night for 4", prompt: "Movie night for 4 people: snacks for everyone, under ₹1,000" },
+  { label: "Rainy evening", prompt: "It's raining. Something hot and crispy for evening snacks" },
+  { label: "Spicy in 30 min", prompt: "Something spicy under ₹300 that arrives in 30 minutes" },
+  { label: "Light lunch, ₹250", prompt: "A light lunch under ₹250" },
+  { label: "Feeling unwell", prompt: "I'm feeling unwell. Something light, mild and soothing" },
+  { label: "Office lunch for 6", prompt: "Start a group order for an office lunch, 6 people" },
+  { label: "My usual", prompt: "Get me my usual" },
+  { label: "Order status", prompt: "What's my order status?" },
 ];
 
 const STATUS_WORDS: Record<string, string> = {
@@ -66,6 +71,7 @@ export default function ChatPage() {
   const [cart, setCart] = useState<Cart | null>(null);
   const [cartFlash, setCartFlash] = useState(0);
   const [order, setOrder] = useState<Order | null>(null);
+  const [pastOrders, setPastOrders] = useState<PastOrder[]>([]);
   // confirmation ids whose preview turned into an order (the ticket shows "Ordered")
   const [placed, setPlaced] = useState<Set<string>>(new Set());
   const lastConfirmation = useRef<string | null>(null);
@@ -88,8 +94,9 @@ export default function ChatPage() {
         router.replace("/login");
       });
     api<Cart>("/api/cart").then(setCart).catch(() => {});
-    api<{ orders: { order_id: string; status: string }[] }>("/api/orders")
+    api<{ orders: PastOrder[] }>("/api/orders")
       .then(async ({ orders }) => {
+        setPastOrders(orders);
         const active = orders.find((o) => o.status !== "DELIVERED" && o.status !== "CANCELLED");
         if (active) setOrder(await api<Order>(`/api/orders/${active.order_id}`));
       })
@@ -195,6 +202,9 @@ export default function ChatPage() {
             setOrder(placed);
             if (placed.status === "PLACED") {
               setCart((c) => (c ? { ...c, items: [], total: 0, restaurant: null, warnings: [] } : c));
+              api<{ orders: PastOrder[] }>("/api/orders")
+                .then(({ orders }) => setPastOrders(orders))
+                .catch(() => {});
               const id = lastConfirmation.current;
               if (id) setPlaced((s) => new Set(s).add(id));
             }
@@ -294,10 +304,10 @@ export default function ChatPage() {
                     Tell Genie what you feel like, your budget and how soon you need it. Genie only shows food that fits your diet and
                     allergies, and orders only after you say yes.
                   </p>
-                  <div className="suggestions">
-                    {SUGGESTIONS.map((s) => (
-                      <button key={s} onClick={() => send(s)} disabled={busy || !profile}>
-                        {s}
+                  <div className="suggestions" aria-label="Quick starts">
+                    {MOMENTS.map((m) => (
+                      <button key={m.label} onClick={() => send(m.prompt)} disabled={busy || !profile} title={m.prompt}>
+                        {m.label}
                       </button>
                     ))}
                   </div>
@@ -325,6 +335,7 @@ export default function ChatPage() {
                         busy={busy || m.id !== lastPreviewId}
                         onConfirm={() => send("Yes, place the order.")}
                         onChange={() => inputRef.current?.focus()}
+                        onCheaper={() => send(`Show me cheaper options than ${m.preview!.items.map((i) => i.name).join(" and ")}`)}
                       />
                     )}
                     {m.error && <p className="msg-error">{m.error}</p>}
@@ -395,6 +406,11 @@ export default function ChatPage() {
         <aside className="side">
           <CartPanel cart={cart} flashKey={cartFlash} onClear={clearCart} />
           <OrderPanel order={order} />
+          <RecentOrders
+            orders={pastOrders}
+            busy={busy}
+            onReorder={(o) => send(`Order again from ${o.restaurant_name}: ${o.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}`)}
+          />
         </aside>
       </div>
     </div>

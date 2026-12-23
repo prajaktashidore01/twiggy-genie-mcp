@@ -8,7 +8,7 @@
 import { config } from "../config.js";
 import type { Db, Queryable } from "../db/client.js";
 import { cartPrepMinutes, estimateEta, userPoint } from "../domain/eta.js";
-import { checkDish } from "../domain/guardrails.js";
+import { checkDish, normalizeAllergens } from "../domain/guardrails.js";
 import { openState } from "../domain/hours.js";
 import { CANCELLABLE, simulatedMinutes, statusAfter, stepsBetween, timeline } from "../domain/lifecycle.js";
 import { AppError, type Dish, type OrderStatus, type Restaurant, type User } from "../domain/types.js";
@@ -54,6 +54,22 @@ async function assertOrderable(q: Queryable, user: User, now: Date) {
     }
   }
   return { cart, restaurant, dishes };
+}
+
+const DIET_LABEL: Record<string, string | undefined> = { veg: "Vegetarian", jain: "Jain-friendly", eggetarian: "Eggetarian-friendly" };
+
+/**
+ * "Why this order": the checks it passed, in words for the order ticket. Every dish was
+ * checked against the diet and allergies just now (assertOrderable), and again at place_order.
+ */
+export function orderChecks(user: Pick<User, "diet" | "allergens" | "budget">, rating: number | null, total: number): string[] {
+  const checks: string[] = [];
+  const diet = DIET_LABEL[user.diet];
+  if (diet) checks.push(diet);
+  for (const allergen of normalizeAllergens(user.allergens ?? [])) checks.push(`No ${allergen.replace(/_/g, " ")}`);
+  if (total <= user.budget) checks.push(`Within your ₹${user.budget} budget`);
+  if (rating) checks.push(`Restaurant rated ${rating}`);
+  return checks;
 }
 
 export function acksNeeded(total: number, budget: number): Ack[] {
@@ -110,6 +126,7 @@ export async function previewOrder(db: Db, user: User, now = new Date()) {
       needs_acknowledgement: needs,
       over_budget: overBudget,
       budget: user.budget,
+      checks: orderChecks(user, restaurant.rating, cart.total),
       message_for_user: `Order from ${restaurant.name}: ${lines}. Total ₹${cart.total}, arriving in about ${eta.totalMinutes} min.${budgetNote} Shall I place it?${extra}`,
       instructions_for_agent:
         "Show this preview to the user and wait for an explicit yes. Only then call place_order with this confirmation_id. If the cart changes, call preview_order again.",

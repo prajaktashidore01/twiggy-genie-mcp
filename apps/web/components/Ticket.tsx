@@ -22,6 +22,8 @@ export interface Preview {
   needs_acknowledgement: string[];
   over_budget: boolean;
   budget: number;
+  /** Checks the order passed (diet, allergies avoided, budget, rating), from the server. */
+  checks?: string[];
 }
 
 interface Props {
@@ -30,9 +32,11 @@ interface Props {
   busy: boolean;
   onConfirm(): void;
   onChange(): void;
+  /** Ask Genie for cheaper alternatives. */
+  onCheaper?(): void;
 }
 
-export function Ticket({ preview, placed, busy, onConfirm, onChange }: Props) {
+export function Ticket({ preview, placed, busy, onConfirm, onChange, onCheaper }: Props) {
   const highValue = preview.needs_acknowledgement.includes("HIGH_VALUE");
   return (
     <section className={`ticket${placed ? " placed" : ""}`} aria-label="Order preview">
@@ -66,6 +70,16 @@ export function Ticket({ preview, placed, busy, onConfirm, onChange }: Props) {
       <p className="meta">
         Arrives in about {preview.eta_minutes} min{preview.deliver_to ? `, to ${preview.deliver_to}` : ""}
       </p>
+      {preview.checks && preview.checks.length > 0 && (
+        <div className="why">
+          <span className="why-label">Why this</span>
+          <ul aria-label="Checks this order passed">
+            {preview.checks.map((check) => (
+              <li key={check}>{check}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {highValue && <p className="warn">This order is above ₹2,000, so Genie will ask you to confirm the amount a second time.</p>}
       {preview.over_budget && <p className="warn">This is ₹{preview.total - preview.budget} above your budget of ₹{preview.budget}. Placing it means you agree to that.</p>}
       {placed ? (
@@ -78,6 +92,11 @@ export function Ticket({ preview, placed, busy, onConfirm, onChange }: Props) {
           <button className="btn btn-quiet" onClick={onChange} disabled={busy}>
             Change something
           </button>
+          {onCheaper && (
+            <button className="btn btn-quiet" onClick={onCheaper} disabled={busy}>
+              Cheaper option
+            </button>
+          )}
         </div>
       )}
     </section>

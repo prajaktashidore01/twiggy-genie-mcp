@@ -195,6 +195,8 @@ textarea {
   height: 100dvh;
   display: grid;
   grid-template-rows: auto 1fr;
+  /* never wider than the screen: a long input row must shrink, not stretch the page */
+  grid-template-columns: minmax(0, 1fr);
 }
 .workspace {
   display: grid;
@@ -204,6 +206,7 @@ textarea {
 .chat {
   display: grid;
   grid-template-rows: 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   border-right: 1px solid var(--steel);
 }
@@ -215,6 +218,7 @@ textarea {
   max-width: 720px;
   margin: 0 auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
 }
 .composer {
@@ -228,8 +232,14 @@ textarea {
   display: flex;
   gap: 0.5rem;
 }
+.composer textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .composer textarea {
   flex: 1;
+  min-width: 0;
   resize: none;
   min-height: 2.75rem;
   max-height: 8rem;
@@ -412,6 +422,33 @@ textarea {
   color: var(--ink-soft);
   font-size: var(--step--1);
 }
+/* "Why this": the checks the order passed, from the server */
+.ticket .why {
+  margin-top: 0.6rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--steel);
+}
+.ticket .why-label {
+  display: block;
+  font-size: var(--step--1);
+  font-weight: 700;
+  color: var(--ink-soft);
+  margin-bottom: 0.25rem;
+}
+.ticket .why ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.9rem;
+  font-size: var(--step--1);
+}
+.ticket .why li::before {
+  content: "✓ ";
+  color: var(--leaf);
+  font-weight: 800;
+}
 .ticket .warn {
   margin: 0.75rem 0 0;
   padding: 0.5rem 0.75rem;
@@ -560,6 +597,35 @@ textarea {
   background: var(--leaf-pale);
 }
 
+/* recent orders with "Order again" */
+.recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.recent li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px dashed var(--steel);
+}
+.recent li:last-child {
+  border-bottom: none;
+}
+.recent-what {
+  display: block;
+  font-size: var(--step--1);
+}
+.recent .empty {
+  display: block;
+  margin: 0;
+}
+.recent .btn {
+  flex-shrink: 0;
+}
+
 /* ---------- auth and profile pages ---------- */
 .auth {
   min-height: 100dvh;
@@ -686,7 +752,7 @@ textarea {
 /* ---------- small screens ---------- */
 @media (max-width: 860px) {
   .workspace {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
   }
   .chat {

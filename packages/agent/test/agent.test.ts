@@ -968,3 +968,15 @@ describe("a malformed tool call reported mid-stream", () => {
     assert.equal(fake.calls, 2);
   });
 });
+
+describe("moments and buttons in the prompt", () => {
+  it("covers group size, order again, cheaper options and feeling unwell", async () => {
+    const { systemPrompt } = await import("../src/prompt");
+    const prompt = systemPrompt({ name: "A", diet: "veg", allergens: [], city: "Bengaluru", budget: 500 } as never, []);
+    assert.match(prompt, /Group size \("for 4"/);
+    assert.match(prompt, /quantity equal to the number of people/);
+    assert.match(prompt, /"Order again from <restaurant>: <items>" means repeat that order/);
+    assert.match(prompt, /"Show me cheaper options than <dish>"[^]*max_price below its price/);
+    assert.match(prompt, /Feeling unwell: mild and light \(max_spice 1\)/);
+  });
+});

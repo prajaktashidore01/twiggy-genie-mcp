@@ -197,3 +197,16 @@ Each conversation is scored against the dataset itself, not the guardrail code: 
 | Genie UI | Vercel (`apps/web`) | `NEXT_PUBLIC_API_URL` is a plain config variable; LLM keys are secrets (`LLM_*` Groq, `LLM_BACKUP_*` Gemini, `LLM_BACKUP2_*` Cerebras). |
 
 Local development and every test run use PGlite (Postgres compiled to WebAssembly), so no database setup is needed: `npm install`, `npm run dev`, `npm test`.
+
+## Cost and scale
+
+| | |
+|---|---|
+| Cost | About 29,000 input and 700 output tokens per ordering conversation (measured over the 45-intent eval), about $0.01 at Groq's price. Tool results are trimmed for the model (`compactForModel`), older turns shortened (`shortenEarlierTurns`), and a turn stops after 8 steps. |
+| API and MCP | Stateless: a new MCP server per request, bound to the user from the JWT. Scale out with more instances behind a load balancer. |
+| Consistency | Postgres row locks on confirmation ids (`SELECT … FOR UPDATE`): two instances can't place one confirmation twice. |
+| Model availability | Groq → Gemini → Cerebras, each with its own quota; overloaded or out-of-quota models are skipped quickly, inside Vercel's 60-second limit. |
+| Limits | Per user: 240 MCP calls a minute; per IP: sign-up and test-token limits. |
+| Known limit | Live tracking (`orderEvents`) is in one instance's memory. Several instances need Postgres `LISTEN/NOTIFY` or Redis pub/sub. |
+
+Roadmap: search cache per city and filters, `LISTEN/NOTIFY` for tracking, OAuth for MCP, OpenTelemetry traces of tool calls, reply feedback that feeds the eval set, and semantic dish search.
