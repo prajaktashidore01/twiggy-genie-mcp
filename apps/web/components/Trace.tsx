@@ -22,6 +22,7 @@ const VERBS: Record<string, string> = {
   view_group_order: "Checked the group order",
   add_to_group_order: "Updated the group order",
   preview_group_order: "Prepared the group order preview",
+  grounding_check: "Checked Genie's answer",
 };
 
 export function Trace({ rows }: { rows: TraceRow[] }) {

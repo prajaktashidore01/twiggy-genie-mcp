@@ -163,6 +163,21 @@ export default function ChatPage() {
               trace: m.trace.map((r) => (r.id === event.id ? { ...r, state: "held", summary: "waiting for your yes" } : r)),
             }));
             break;
+          case "check":
+            update(genieId, (m) => ({
+              ...m,
+              trace: [
+                ...m.trace,
+                {
+                  id: `check-${m.trace.length}`,
+                  name: "grounding_check",
+                  args: { invented: event.invented },
+                  state: "fail",
+                  summary: `${event.invented.map((n) => `₹${n}`).join(", ")} wasn't from the menu, rechecking`,
+                },
+              ],
+            }));
+            break;
           case "cart":
             setCart(event.cart as unknown as Cart);
             setCartFlash((n) => n + 1);

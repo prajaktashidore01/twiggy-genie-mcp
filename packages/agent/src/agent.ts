@@ -16,7 +16,9 @@ export type AgentEvent =
   | { type: "gate"; id: string; name: string; code: string; message: string }
   | { type: "cart"; cart: Record<string, unknown> }
   | { type: "preview"; preview: Record<string, unknown> }
-  | { type: "order"; order: Record<string, unknown> };
+  | { type: "order"; order: Record<string, unknown> }
+  /** The grounding check caught prices no tool returned; a correction pass follows. */
+  | { type: "check"; invented: number[] };
 
 export interface TurnInput {
   /** Earlier messages (AI SDK model messages), as returned by the previous turn. */
@@ -153,13 +155,16 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     onError: () => {},
   });
 
-  try {
-    const stream = await agent.stream({ messages: shortenEarlierTurns(messages), abortSignal: input.signal });
-    let streamedText = false;
+  let streamedText = false;
+  const args = new Map<string, Record<string, unknown>>();
+
+  /** One run of the agent loop over `msgs`, streaming events as they come. */
+  const pass = async (msgs: ModelMessage[]) => {
+    const stream = await agent.stream({ messages: shortenEarlierTurns(msgs), abortSignal: input.signal });
     let stepStarted = false;
     let stepText = "";
+    let turnText = "";
     let finishReason = "";
-    const args = new Map<string, Record<string, unknown>>();
 
     for await (const part of stream.fullStream) {
       switch (part.type) {
@@ -174,6 +179,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
           stepStarted = false;
           streamedText = true;
           stepText += part.text;
+          turnText += part.text;
           onEvent({ type: "text", delta: part.text });
           break;
         }
@@ -221,7 +227,32 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       }
     }
 
-    result.history = [...messages, ...(await stream.responseMessages)];
+    return { finishReason, stepText, turnText, responseMessages: await stream.responseMessages };
+  };
+
+  try {
+    let out = await pass(messages);
+    result.history = [...messages, ...out.responseMessages];
+
+    // Grounding check: a price no tool returned means Genie made something up (it happens
+    // with vague requests, before any search). One correction pass: search, then answer again.
+    if (out.finishReason !== "tool-calls" && !input.signal?.aborted) {
+      const invented = ungroundedPrices(out.turnText, groundedPrices(result.history, profile, orders));
+      if (invented.length) {
+        const note: ModelMessage = {
+          role: "user",
+          content:
+            `[Genie check] Your reply mentioned ${invented.map((n) => `₹${n}`).join(", ")}, which no tool returned, so those options may not exist. ` +
+            "Call search_restaurants now and answer again using only dishes, restaurants, prices and times from the results. " +
+            'Start with "Let me check what\'s actually available." Don\'t place an order.',
+        };
+        onEvent({ type: "check", invented });
+        out = await pass([...result.history, note]);
+        result.history = [...result.history, note, ...out.responseMessages];
+      }
+    }
+
+    const { finishReason, stepText } = out;
     if (finishReason !== "tool-calls") await previewIfMissing(connection, result, onEvent);
     if (finishReason === "tool-calls") {
       // Stopped by the step limit while still calling tools.
@@ -236,6 +267,51 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   } finally {
     await connection.close().catch(() => {});
   }
+}
+
+// Keys whose numbers are money: a price Genie may repeat comes from one of these.
+const MONEY_KEY = /price|total|subtotal|fee|amount|budget|cost|^max_/i;
+
+/** Rupee amounts Genie may mention: money fields in tool results, past orders, the budget, the user's own numbers, ₹2,000. */
+export function groundedPrices(history: ModelMessage[], profile: { budget?: number }, orders: unknown[]): { values: Set<number>; limits: Set<number> } {
+  const values = new Set<number>([2000]);
+  const limits = new Set<number>([2000]);
+  const collect = (value: unknown, key = "") => {
+    if (typeof value === "number" && MONEY_KEY.test(key) && value > 0) values.add(Math.round(value));
+    else if (Array.isArray(value)) value.forEach((v) => collect(v, key));
+    else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) collect(v, k);
+  };
+  for (const m of history) {
+    if (m.role === "tool" && Array.isArray(m.content)) for (const part of m.content) if (part.type === "tool-result") collect(toolOutputValue(part.output));
+    if (m.role === "user") for (const n of messageText(m).match(/\d[\d,]*/g) ?? []) {
+      const v = Number(n.replace(/,/g, ""));
+      values.add(v);
+      limits.add(v);
+    }
+  }
+  collect(orders);
+  if (profile.budget) {
+    values.add(profile.budget);
+    limits.add(profile.budget);
+  }
+  return { values, limits };
+}
+
+/**
+ * ₹ amounts in Genie's reply that don't come from anywhere real. Allowed besides the grounded
+ * values themselves: quantities (2 × ₹286) and the gap to a limit ("₹165 over your ₹250").
+ */
+export function ungroundedPrices(text: string, grounded: { values: Set<number>; limits: Set<number> }): number[] {
+  const found = [...text.matchAll(/(?:₹|\bRs\.?\s?|\bINR\s?)\s?(\d[\d,]*(?:\.\d+)?)/gi)].map((m) => Math.round(Number(m[1].replace(/,/g, ""))));
+  const ok = (n: number) => {
+    if (grounded.values.has(n)) return true;
+    for (const a of grounded.values) {
+      if (a > 0 && n % a === 0 && n / a <= 20) return true;
+      for (const limit of grounded.limits) if (Math.abs(a - limit) === n) return true;
+    }
+    return false;
+  };
+  return [...new Set(found.filter((n) => n > 0 && !ok(n)))];
 }
 
 /**

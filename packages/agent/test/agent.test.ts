@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { streamText } from "ai";
 import { startHarness, type Harness } from "../../../apps/api/test/helpers";
-import { runTurn, type AgentEvent } from "../src/agent";
+import { groundedPrices, runTurn, ungroundedPrices, type AgentEvent } from "../src/agent";
 import { BusyError, createModel, DailyLimitError, modelConfigFromEnv } from "../src/model";
 import { lastTool, scriptedModel, toolOutputs, type ScriptedCall } from "../src/testing";
 
@@ -27,6 +27,49 @@ async function orders(token: string) {
 }
 
 describe("runTurn", () => {
+  it("catches made-up prices: one correction pass searches and answers with real options", async () => {
+    const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const events: AgentEvent[] = [];
+    const turn = await runTurn({
+      history: [],
+      userText: "order something different",
+      token,
+      mcpUrl: `${h.url}/mcp`,
+      onEvent: (e) => events.push(e),
+      model: scripted([
+        // invents options without searching, as gpt-oss once did live
+        () => ({ text: "Try Paneer Pakora, ₹250 at Spice Street, or Masala Dosa, ₹240 at Dosa Junction." }),
+        // the correction pass: the model now searches
+        () => ({ calls: [call("search_restaurants", { limit: 3 })] }),
+        (m) => {
+          const top = lastTool(m).results[0];
+          return { text: `Let me check what's actually available. ${top.dishes[0].name} from ${top.name}, ₹${top.dishes[0].price}.` };
+        },
+      ]),
+    });
+    const check = events.find((e) => e.type === "check");
+    assert.ok(check, "the check fired");
+    assert.deepEqual(check.type === "check" && check.invented.sort(), [240, 250]);
+    assert.deepEqual(turn.toolCalls.map((t) => t.name), ["search_restaurants"]);
+    assert.match(turn.reply, /^Let me check what's actually available/);
+    assert.ok(turn.history.some((m) => m.role === "user" && JSON.stringify(m.content).includes("[Genie check]")));
+    assert.equal((await orders(token)).length, 0);
+  });
+
+  it("leaves honest replies alone: the user's own numbers and the budget are fine", async () => {
+    const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const events: AgentEvent[] = [];
+    await runTurn({
+      history: [],
+      userText: "something nice under 300",
+      token,
+      mcpUrl: `${h.url}/mcp`,
+      onEvent: (e) => events.push(e),
+      model: scripted([() => ({ text: "A paneer curry or a dosa, under ₹300 and well within your ₹500 budget?" })]),
+    });
+    assert.equal(events.some((e) => e.type === "check"), false);
+  });
+
   it("makes the preview itself when Genie asks 'Shall I place it?' without one, and the yes then works", async () => {
     const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
     const events: AgentEvent[] = [];
@@ -653,5 +696,30 @@ describe("modelConfigFromEnv", () => {
     assert.equal(config.backup?.backup?.noStreaming, true);
     // only the second one set: it becomes the backup
     assert.equal(modelConfigFromEnv({ LLM_API_KEY: "k", LLM_BACKUP2_API_KEY: "c", LLM_BACKUP2_MODEL: "gpt-oss-120b" }).backup?.model, "gpt-oss-120b");
+  });
+});
+
+describe("grounding check: prices", () => {
+  const tool = (output: unknown) => ({ role: "tool" as const, content: [{ type: "tool-result" as const, toolCallId: "t", toolName: "search_restaurants", output: { type: "json" as const, value: output as never } }] });
+  const history = [
+    { role: "user" as const, content: "veg dinner under 350" },
+    tool({ results: [{ name: "Tadka Cafe 73", rating: 4.3, eta_minutes: 33, dishes: [{ name: "Kadai Paneer", price: 272 }] }] }),
+  ];
+  const grounded = groundedPrices(history, { budget: 500 }, [{ total: 286 }]);
+
+  it("accepts prices from tools, past orders, the budget, the user and the ₹2,000 rule", () => {
+    assert.deepEqual(ungroundedPrices("Kadai Paneer ₹272, your usual ₹286, budget ₹500, limit ₹350, above ₹2,000", grounded), []);
+  });
+  it("accepts quantities and gaps to a limit", () => {
+    assert.deepEqual(ungroundedPrices("2 × ₹272 = ₹544; ₹78 under your ₹350 limit, ₹228 under your ₹500 budget", grounded), []);
+    assert.deepEqual(ungroundedPrices("2 × ₹272 = ₹544, plus a ₹123 combo", grounded), [123]);
+  });
+  it("flags made-up prices, not ratings or minutes", () => {
+    assert.deepEqual(ungroundedPrices("Paneer Pakora ₹250, 4.3 stars, 33 min", grounded), [250]);
+    assert.deepEqual(ungroundedPrices("Rs. 199 combo", grounded), [199]);
+  });
+  it("ignores numbers in fields that aren't money", () => {
+    // 33 (minutes) and 4.3 (rating) must not make ₹330 or ₹99 look grounded
+    assert.deepEqual(ungroundedPrices("₹330 or ₹99", grounded), [330, 99]);
   });
 });

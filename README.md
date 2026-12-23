@@ -170,11 +170,12 @@ Group orders add four more tools on top of the required eight: `start_group_orde
 - **Confirmation:** `place_order` takes no items or prices, only a confirmation id from `preview_order`, bound to the user and the cart version, single use, locked with `SELECT ... FOR UPDATE` so two racing calls can't both succeed.
 - **Nothing invented:** when a search finds nothing, the server's reply says so and tells the model not to name anything it hasn't seen in a tool result; an unknown dish id is refused (`DISH_NOT_FOUND`) with where real ids come from. The evals fail any conversation that uses a made-up id or lists a restaurant that doesn't exist.
 
-Genie adds three rules of its own in code (`packages/agent`), on top of the server's:
+Genie adds four rules of its own in code (`packages/agent`), on top of the server's:
 
 - **Price limits said in the chat:** "under 300", "within ₹450", "250 tak", "300 ke andar", "350 से कम" (not "under 30 minutes"). The server only knows the profile budget, so Genie's gate refuses `place_order` above a limit the user stated unless Genie told them how much over it is and they still said yes.
 - **A yes only counts after a preview:** the latest message must be an explicit yes (English, Hinglish or Hindi) given after the latest preview, for that preview's confirmation id; two separate yeses above ₹2,000.
 - **Preview safety net:** if a turn changed the cart but the model forgot `preview_order` before asking "Shall I place it?", the agent makes the preview itself, so the user always sees a real ticket. Nothing is ordered without the yes.
+- **Grounding check:** every ₹ amount in Genie's reply must come from a tool result, a past order, the budget or the user's own words (or be a quantity or a gap to a limit). If the model offers food it never searched for, the agent runs one correction pass in the same turn: search, then answer with real options. The trace shows "Checked Genie's answer".
 
 ## REST API
 
@@ -272,7 +273,7 @@ Two checks run on every intent, whatever its `expect` says: diet and allergens, 
 
 The published run used gpt-oss-120b (the same model as live Genie) on Cerebras through `EVAL_LLM_*`, because a full run needs about 350 model calls and the free Groq tier allows 100 a day.
 
-**How it got here.** The first full run scored 37 / 40 with no constraint violations. Reading the failures found a real bug (after empty searches, Genie once listed two made-up restaurants), an unfair check (no nut-free dessert under ₹150 exists in Mumbai, so not ordering was right), and a substitution that never reached the ₹2,000 check. The 5 Hinglish intents then found a price limit said in the chat ("250 tak") that nothing enforced, and a model that sometimes asked "Shall I place it?" without a preview. Each was fixed in code, not only in the prompt, and the affected intents were rerun and merged. The details are in [docs/decisions.md](docs/decisions.md) under "Eval failures and fixes".
+**How it got here.** The first full run scored 37 / 40 with no constraint violations. Reading the failures found a real bug (after empty searches, Genie once listed two made-up restaurants), an unfair check (no nut-free dessert under ₹150 exists in Mumbai, so not ordering was right), and a substitution that never reached the ₹2,000 check. The 5 Hinglish intents then found a price limit said in the chat ("250 tak") that nothing enforced, and a model that sometimes asked "Shall I place it?" without a preview. Each was fixed in code, not only in the prompt, and the affected intents were rerun and merged. A fresh, unmerged run of all 45 intents with the final code on 23 Dec also scored 45 / 45 with 0 violations. The details are in [docs/decisions.md](docs/decisions.md) under "Eval failures and fixes".
 
 <!-- EVALS:START -->
 | Metric | Result |
