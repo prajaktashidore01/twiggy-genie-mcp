@@ -135,7 +135,7 @@ export async function addToCart(db: Db, user: User, input: AddToCartInput, now =
         if (count > 0 && !input.replaceCart) {
           throw new AppError(
             "CART_HAS_OTHER_RESTAURANT",
-            "Your cart has dishes from another restaurant. Ask the user whether to clear it, then retry with replace_cart = true.",
+            "Your cart has dishes from another restaurant, and a cart holds one restaurant. If the user wants food from both, finish this order first (preview, their yes, place_order), then start the next one: the cart is empty after an order. Only if they want to drop the current dishes, retry with replace_cart = true.",
             409,
             { cart_restaurant_id: cart.restaurant_id },
           );

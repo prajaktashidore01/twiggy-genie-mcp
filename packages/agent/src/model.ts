@@ -274,10 +274,59 @@ function classifyRaw(error: unknown, model: string, timedOut: boolean, timeoutMs
     }
     return { kind: "fatal", message };
   }
-  const text = (error as Error)?.message ?? String(error);
+  const text = errorText(error);
+  // A malformed tool call reported inside the stream (Groq sends it as a stream error): retry.
+  if (/tool call validation failed|tool_use_failed|failed_generation|parse tool call arguments/i.test(text)) {
+    return { kind: "busy", message: `${model} wrote a malformed tool call`, waitSeconds: 0 };
+  }
   // fetch failures (DNS, reset connections) are worth another try
   if (/fetch failed|ECONNRESET|ETIMEDOUT|socket|network/i.test(text)) return { kind: "busy", message: `network error: ${text}`, overloaded: true };
   return { kind: "fatal", message: text };
+}
+
+/** A readable message from an Error, or from the plain objects providers put in stream error parts. */
+function errorText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object") {
+    const e = error as { message?: unknown; error?: { message?: unknown; code?: unknown } };
+    const inner = e.error ?? e;
+    return [inner.message, (inner as { code?: unknown }).code, JSON.stringify(error)].filter(Boolean).join(" ");
+  }
+  return String(error);
+}
+
+/**
+ * Reads a model's stream until its first part the user could see (text, a finished tool call,
+ * the end). An error before that point is thrown, so it's retried like an up-front failure:
+ * nothing has been shown and no tool has run. After it, parts flow through as they come.
+ */
+async function openStream(result: Awaited<ReturnType<LanguageModelV4["doStream"]>>) {
+  const reader = result.stream.getReader();
+  const held: LanguageModelV4StreamPart[] = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value.type === "error") {
+      reader.cancel().catch(() => {});
+      throw value.error instanceof Error ? value.error : Object.assign(new Error(errorText(value.error)), { cause: value.error });
+    }
+    held.push(value);
+    if (value.type === "text-delta" || value.type === "tool-call" || value.type === "finish") break;
+  }
+  const stream = new ReadableStream<LanguageModelV4StreamPart>({
+    start(controller) {
+      for (const part of held) controller.enqueue(part);
+    },
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return { ...result, stream };
 }
 
 /**
@@ -363,7 +412,7 @@ export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: t
       return result;
     },
     async doStream(options) {
-      const { result, model } = await start(options, (m, o) => m.doStream(o));
+      const { result, model } = await start(options, async (m, o) => openStream(await m.doStream(o)));
       if (!hooks.onUsage) return result;
       const stream = result.stream.pipeThrough(
         new TransformStream<LanguageModelV4StreamPart, LanguageModelV4StreamPart>({

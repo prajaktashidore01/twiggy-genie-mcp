@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { streamText } from "ai";
 import { startHarness, type Harness } from "../../../apps/api/test/helpers";
-import { groundedPrices, runTurn, substitutionNote, ungroundedPrices, type AgentEvent } from "../src/agent";
+import { confirmsWrongCart, groundedPrices, runTurn, substitutionNote, ungroundedPrices, type AgentEvent } from "../src/agent";
 import { BusyError, createModel, DailyLimitError, modelConfigFromEnv } from "../src/model";
 import { lastTool, scriptedModel, toolOutputs, type ScriptedCall } from "../src/testing";
 
@@ -76,6 +76,159 @@ describe("runTurn", () => {
     assert.match(JSON.stringify(silent.history.at(-1)), /closest match/, "the next turn sees it too");
     const honest = await run("No paneer pakora here; the closest is Kadai Paneer. Shall I place it?");
     assert.doesNotMatch(honest.reply, /\(There's no/);
+  });
+
+  it("a 'Shall I place it?' about a dish not in the cart is fixed: the described dish is put in and previewed", async () => {
+    const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
+    const mcpUrl = `${h.url}/mcp`;
+    let first = { id: "", price: 0 };
+    let second = { id: "", name: "", price: 0 };
+    // turn 1: a dish goes into the cart (like the Kadai Paneer left over in the live test)
+    const turn1 = await runTurn({
+      history: [],
+      userText: "paneer",
+      token,
+      mcpUrl,
+      model: scripted([
+        () => ({ calls: [call("search_restaurants", { limit: 8 })] }),
+        (m) => {
+          const restaurant = lastTool(m).results.find((r: { dishes: { price: number }[] }) => r.dishes.length >= 2 && r.dishes[0].price !== r.dishes[1].price);
+          const dishes = restaurant.dishes;
+          first = { id: dishes[0].dish_id, price: dishes[0].price };
+          second = { id: dishes[1].dish_id, name: dishes[1].name, price: dishes[1].price };
+          return { calls: [call("add_to_cart", { dish_id: first.id, quantity: 1, mode: "set" })] };
+        },
+        () => ({ text: "Added it." }),
+      ]),
+    });
+    assert.notEqual(first.price, second.price, "the test needs two different prices");
+    const events: AgentEvent[] = [];
+    // turn 2: Genie describes the other dish and asks to place it, touching nothing
+    const turn2 = await runTurn({
+      history: turn1.history,
+      userText: "something else from there",
+      token,
+      mcpUrl,
+      onEvent: (e) => events.push(e),
+      model: scripted([
+        () => ({ text: `Order preview: ${second.name} – ₹${second.price}. Shall I place this order?` }),
+        // the correction pass
+        () => ({ calls: [call("add_to_cart", { dish_id: first.id, quantity: 0, mode: "set" }), call("add_to_cart", { dish_id: second.id, quantity: 1, mode: "set" })] }),
+        () => ({ calls: [call("preview_order", {})] }),
+        () => ({ text: `${second.name}, ₹${second.price}. Shall I place it?` }),
+      ]),
+    });
+    assert.ok(events.some((e) => e.type === "check" && e.invented.length === 0), "the cart check fired");
+    const preview = turn2.toolCalls.find((c) => c.name === "preview_order");
+    assert.ok(preview?.ok);
+    assert.equal(Number((preview.data as { total: number }).total) >= second.price, true);
+    assert.equal(((preview.data as { items: { dish_id: string }[] }).items).map((i) => i.dish_id).join(), second.id);
+    assert.equal((await orders(token)).length, 0);
+  });
+
+  describe("two restaurants: two orders, one after the other", () => {
+    type Pick = { id: string; restaurant: string };
+    const pickTwo = (m: Parameters<typeof lastTool>[0]): [Pick, Pick] => {
+      const results = lastTool(m).results as { name: string; dishes: { dish_id: string }[] }[];
+      return [
+        { id: results[0].dishes[0].dish_id, restaurant: results[0].name },
+        { id: results[1].dishes[0].dish_id, restaurant: results[1].name },
+      ];
+    };
+    const confirmationIn = (m: Parameters<typeof lastTool>[0]) => toolOutputs(m).map((t) => t.value).filter((d) => d?.confirmation_id).at(-1).confirmation_id;
+
+    it("first order, its yes, then the second order's preview and its own yes (with the safety net)", async () => {
+      const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 });
+      const mcpUrl = `${h.url}/mcp`;
+      let a: Pick, b: Pick;
+      const turn1 = await runTurn({
+        history: [],
+        userText: "a dish from two different places",
+        token,
+        mcpUrl,
+        model: scripted([
+          () => ({ calls: [call("search_restaurants", { limit: 5, max_price: 200 })] }),
+          (m) => {
+            [a, b] = pickTwo(m);
+            return { calls: [call("add_to_cart", { dish_id: a.id, quantity: 1 })] };
+          },
+          // trying to add the second restaurant's dish now is refused, with what to do instead
+          () => ({ calls: [call("add_to_cart", { dish_id: b.id, quantity: 1 })] }),
+          () => ({ calls: [call("preview_order", {})] }),
+          () => ({ text: "Two restaurants means two orders. First one: ... Shall I place it?" }),
+        ]),
+      });
+      const refused = turn1.toolCalls[2];
+      assert.equal(refused.ok, false);
+      assert.match(JSON.stringify(refused.data), /finish this order first/);
+
+      const turn2 = await runTurn({
+        history: turn1.history,
+        userText: "yes",
+        token,
+        mcpUrl,
+        model: scripted([
+          (m) => ({ calls: [call("place_order", { confirmation_id: confirmationIn(m) })] }),
+          () => ({ calls: [call("add_to_cart", { dish_id: b.id, quantity: 1 })] }),
+          // forgets preview_order for the second order: the safety net makes it
+          () => ({ text: "Placed! Now the second one. Shall I place it?" }),
+        ]),
+      });
+      assert.equal(turn2.toolCalls[0].ok, true, JSON.stringify(turn2.toolCalls[0]));
+      assert.equal(turn2.toolCalls[1].ok, true, "the cart is empty after an order, so the other restaurant fits");
+      assert.equal(turn2.toolCalls.at(-1)!.name, "preview_order", "order 2 was previewed");
+      assert.equal((await orders(token)).length, 1, "order 2 waits for its own yes");
+
+      const turn3 = await runTurn({
+        history: turn2.history,
+        userText: "haan",
+        token,
+        mcpUrl,
+        model: scripted([(m) => ({ calls: [call("place_order", { confirmation_id: confirmationIn(m) })] }), () => ({ text: "Both ordered." })]),
+      });
+      const placed = await orders(token);
+      assert.equal(placed.length, 2, JSON.stringify(turn3.toolCalls).slice(0, 600));
+      const restaurantOf = (o: { restaurant_id?: string; restaurant?: { restaurant_id?: string } }) => o.restaurant_id ?? o.restaurant?.restaurant_id;
+      assert.equal(new Set(placed.map((o) => restaurantOf(o as never))).size, 2, JSON.stringify(placed[0]).slice(0, 200));
+    });
+
+    it("one yes can't place both: the second order is held by the gate", async () => {
+      const token = await h.evalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 });
+      const mcpUrl = `${h.url}/mcp`;
+      let b: Pick;
+      const turn1 = await runTurn({
+        history: [],
+        userText: "a dish from two different places",
+        token,
+        mcpUrl,
+        model: scripted([
+          () => ({ calls: [call("search_restaurants", { limit: 5, max_price: 200 })] }),
+          (m) => {
+            const [first, second] = pickTwo(m);
+            b = second;
+            return { calls: [call("add_to_cart", { dish_id: first.id, quantity: 1 })] };
+          },
+          () => ({ calls: [call("preview_order", {})] }),
+          () => ({ text: "First order: ... Shall I place it?" }),
+        ]),
+      });
+      const turn2 = await runTurn({
+        history: turn1.history,
+        userText: "yes",
+        token,
+        mcpUrl,
+        model: scripted([
+          (m) => ({ calls: [call("place_order", { confirmation_id: confirmationIn(m) })] }),
+          () => ({ calls: [call("add_to_cart", { dish_id: b.id, quantity: 1 })] }),
+          () => ({ calls: [call("preview_order", {})] }),
+          // a model that treats the first yes as a yes for both
+          (m) => ({ calls: [call("place_order", { confirmation_id: confirmationIn(m) })] }),
+          () => ({ text: "Done." }),
+        ]),
+      });
+      assert.equal(turn2.toolCalls.at(-1)!.blocked, "NEEDS_USER_YES");
+      assert.equal((await orders(token)).length, 1);
+    });
   });
 
   it("leaves honest replies alone: the user's own numbers and the budget are fine", async () => {
@@ -754,5 +907,64 @@ describe("substitutes are named", () => {
     assert.equal(substitutionNote([search(0), added], "No pakora here, Kadai Paneer is closest."), null);
     assert.equal(substitutionNote([search(3), added], "Kadai Paneer, ₹184."), null, "an exact match existed");
     assert.equal(substitutionNote([added], "Kadai Paneer"), null, "no search this turn");
+  });
+});
+
+describe("confirming the cart that's really there", () => {
+  it("flags a confirmation about other prices or an empty cart, not a plain re-ask", () => {
+    assert.equal(confirmsWrongCart("Order preview: Chilli Paneer – ₹343. Shall I place this order?", 272), true);
+    assert.equal(confirmsWrongCart("Shall I place it?", null), true, "empty cart");
+    assert.equal(confirmsWrongCart("Kadai Paneer, ₹272 in total. Shall I place it?", 272), false);
+    assert.equal(confirmsWrongCart("Yes, it's mildly spicy. Shall I place it?", 272), false, "no prices: a plain re-ask");
+    assert.equal(confirmsWrongCart("Here are three options: ₹200, ₹250, ₹300. Which one?", 272), false, "not asking to place");
+    assert.equal(confirmsWrongCart("Chilli Paneer ₹343, place kar doon?", 272), true, "Hinglish");
+  });
+});
+
+describe("a malformed tool call reported mid-stream", () => {
+  const groqError = { error: { message: "Failed to parse tool call arguments as JSON", type: "invalid_request_error", code: "tool_use_failed" } };
+  const streamOf = (parts: object[]) =>
+    new ReadableStream({
+      start(c) {
+        for (const p of parts) c.enqueue(p);
+        c.close();
+      },
+    });
+  const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
+  const flaky = (failFirst: number) => {
+    let calls = 0;
+    return {
+      specificationVersion: "v4",
+      provider: "fake",
+      modelId: "groq-main",
+      supportedUrls: {},
+      async doGenerate() {
+        throw new Error("unused");
+      },
+      async doStream() {
+        calls++;
+        const parts =
+          calls <= failFirst
+            ? [{ type: "stream-start", warnings: [] }, { type: "reasoning-start", id: "r" }, { type: "reasoning-delta", id: "r", delta: "thinking" }, { type: "error", error: groqError }]
+            : [{ type: "stream-start", warnings: [] }, { type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: "hi from main" }, { type: "text-end", id: "t" }, { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage }];
+        return { stream: streamOf(parts) };
+      },
+      get calls() {
+        return calls;
+      },
+    };
+  };
+
+  it("is retried before anything reaches the user", async () => {
+    const fake = flaky(1);
+    const model = createModel({ provider: "openai-compatible", baseUrl: "http://x", apiKey: "k", model: "groq-main", retries: 1, retryDelayMs: 0 }, {}, () => fake as never);
+    const result = streamText({ model, prompt: "hi", maxRetries: 0 });
+    let text = "";
+    for await (const part of result.fullStream) {
+      if (part.type === "error") throw part.error;
+      if (part.type === "text-delta") text += part.text;
+    }
+    assert.equal(text, "hi from main");
+    assert.equal(fake.calls, 2);
   });
 });

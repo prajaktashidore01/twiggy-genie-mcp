@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { score, fitsDiet, type DatasetDish, type Intent, type TurnRecord } from "../src/checks";
+import { score, fitsDiet, possibleDishes, type DatasetDish, type Intent, type TurnRecord } from "../src/checks";
+import { loadDishes as realDishes, loadRestaurants } from "../src/run";
 import { nextUserMessage, ANSWERS } from "../src/simulate";
 import { estimateCost } from "../src/prices";
 
@@ -140,9 +141,8 @@ describe("Hinglish intents (bonus)", () => {
   });
 });
 
-describe("ground truth and made-up items", async () => {
-  const { possibleDishes, score: scoreWith } = await import("../src/checks");
-  const { loadDishes: realDishes, loadRestaurants } = await import("../src/run");
+describe("ground truth and made-up items", () => {
+  const scoreWith = score;
   const all = realDishes();
   const places = loadRestaurants();
   const dessert = (city: string) => ({ id: 99, profile: { diet: "veg", allergens: ["tree_nut"], city }, text: "a dessert under 150", expect: { no_allergen: "tree_nut", max_total: 150 } });
@@ -176,8 +176,9 @@ describe("ground truth and made-up items", async () => {
   });
 });
 
-describe("simulated user and price limits", async () => {
-  const { nextUserMessage: next, ANSWERS: A } = await import("../src/simulate");
+describe("simulated user and price limits", () => {
+  const next = nextUserMessage;
+  const A = ANSWERS;
   it("says no to a preview above the price it named, and yes within it", () => {
     const i = { id: 1, profile: { diet: "veg", allergens: [], city: "Pune" }, text: "lunch under 250", expect: { max_total: 250 } };
     const over = [turn("lunch under 250", "₹415. Shall I place it?", [{ name: "preview_order", args: {}, ok: true, data: { total: 415, confirmation_id: "c" } }])];

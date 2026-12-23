@@ -173,7 +173,9 @@ export default function ChatPage() {
                   name: "grounding_check",
                   args: { invented: event.invented },
                   state: "fail",
-                  summary: `${event.invented.map((n) => `₹${n}`).join(", ")} wasn't from the menu, rechecking`,
+                  summary: event.invented.length
+                    ? `${event.invented.map((n) => `₹${n}`).join(", ")} wasn't from the menu, rechecking`
+                    : "the cart didn't match what Genie described, fixing it",
                 },
               ],
             }));

@@ -98,6 +98,20 @@ describe("pacing and provider errors", () => {
     assert.match(waits[0] ?? "", /pacing: waiting/);
   });
 
+  it("a single request bigger than the limit, after a quiet minute, doesn't crash", async () => {
+    const { pacing } = await import("../src/run");
+    const hooks = pacing(10);
+    const huge = { prompt: [{ role: "user", content: [{ type: "text", text: "x".repeat(400) }] }] } as never; // > 10 tokens
+    const realNow = Date.now;
+    try {
+      await hooks.beforeCall!(huge); // empty window: goes straight through
+      Date.now = () => realNow() + 61_000; // a minute later the window has expired
+      await hooks.beforeCall!(huge); // used() empties the window: must not read window[0]
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   it("reports intents stopped by provider errors separately", async () => {
     const failing = failingModel("LLM request failed (429) for m: rate limit");
     const results = await runAll({ apiUrl: api.url, model: failing, intents: loadIntents().filter((i) => i.id === 1), dishes: loadDishes(), delayMs: 0 });

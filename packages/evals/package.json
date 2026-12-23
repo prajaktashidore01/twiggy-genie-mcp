@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "evals": "tsx src/run.ts",
-    "test": "node --import tsx --test --test-reporter=spec --test-force-exit test/*.test.ts",
+    "test": "node --import tsx --test --test-concurrency=1 --test-reporter=spec test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "traps": "tsx src/traps.ts"
   },

@@ -50,6 +50,8 @@ export interface RunOptions {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A pacing pause that doesn't by itself keep the process alive (the API server and model calls do). */
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms).unref());
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -138,10 +140,13 @@ export function pacing(tokensPerMinute: number, log?: (line: string) => void, re
   return {
     async beforeCall(options) {
       const estimate = Math.ceil((JSON.stringify(options.prompt ?? []).length + JSON.stringify(options.tools ?? []).length) / 3.6);
-      while (window.length && (used() + estimate > tokensPerMinute || window.length >= requestsPerMinute)) {
+      for (;;) {
+        // used() drops entries older than a minute first, so read the window after it.
+        const inWindow = used();
+        if (!window.length || (inWindow + estimate <= tokensPerMinute && window.length < requestsPerMinute)) break;
         const wait = Math.max(500, window[0].at + 60_000 - Date.now());
         log?.(`   (pacing: waiting ${Math.ceil(wait / 1000)}s to stay under ${tokensPerMinute.toLocaleString("en-US")} tokens and ${requestsPerMinute} requests a minute)`);
-        await sleep(wait);
+        await pause(wait);
         waited += wait;
       }
       window.push({ at: Date.now(), tokens: estimate });

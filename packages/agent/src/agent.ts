@@ -17,7 +17,7 @@ export type AgentEvent =
   | { type: "cart"; cart: Record<string, unknown> }
   | { type: "preview"; preview: Record<string, unknown> }
   | { type: "order"; order: Record<string, unknown> }
-  /** The grounding check caught prices no tool returned; a correction pass follows. */
+  /** A check caught a problem and a correction pass follows: made-up prices (invented), or a confirmation about a dish not in the cart (invented empty). */
   | { type: "check"; invented: number[] };
 
 export interface TurnInput {
@@ -233,6 +233,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   try {
     let out = await pass(messages);
     result.history = [...messages, ...out.responseMessages];
+    let corrected = false;
 
     // Grounding check: a price no tool returned means Genie made something up (it happens
     // with vague requests, before any search). One correction pass: search, then answer again.
@@ -247,6 +248,26 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
             'Start with "Let me check what\'s actually available." Don\'t place an order.',
         };
         onEvent({ type: "check", invented });
+        out = await pass([...result.history, note]);
+        result.history = [...result.history, note, ...out.responseMessages];
+        corrected = true;
+      }
+    }
+
+    // "Shall I place it?" about a dish that isn't what's in the cart (no preview this turn):
+    // one correction pass puts the dish Genie described in the cart and previews it.
+    const previewed = result.toolCalls.some((c) => c.ok && (c.name === "preview_order" || c.name === "preview_group_order"));
+    if (!corrected && out.finishReason !== "tool-calls" && !previewed && !input.signal?.aborted && ASKS_TO_PLACE.test(out.turnText)) {
+      const cart = await connection.call("view_cart", {}).catch(() => null);
+      const total = cart?.ok ? Number(cart.data.total) || 0 : null;
+      if (cart?.ok && confirmsWrongCart(out.turnText, total)) {
+        const note: ModelMessage = {
+          role: "user",
+          content:
+            `[Genie check] You asked the user to confirm an order, but you didn't call preview_order this turn and the cart ${total ? `holds ₹${total} of something else` : "is empty"}. ` +
+            'Put exactly the dish you described in the cart (set any other dish to 0 with mode "set"), call preview_order, and show that preview. Don\'t place the order.',
+        };
+        onEvent({ type: "check", invented: [] });
         out = await pass([...result.history, note]);
         result.history = [...result.history, note, ...out.responseMessages];
       }
@@ -341,8 +362,28 @@ export function groundedPrices(history: ModelMessage[], profile: { budget?: numb
  * ₹ amounts in Genie's reply that don't come from anywhere real. Allowed besides the grounded
  * values themselves: quantities (2 × ₹286) and the gap to a limit ("₹165 over your ₹250").
  */
+/** Every ₹ amount written in a text ("₹286", "Rs. 1,200", "INR 99"). */
+export function rupeeAmounts(text: string): number[] {
+  return [...text.matchAll(/(?:₹|\bRs\.?\s?|\bINR\s?)\s?(\d[\d,]*(?:\.\d+)?)/gi)].map((m) => Math.round(Number(m[1].replace(/,/g, ""))));
+}
+
+// "Shall I place it?" in the ways Genie asks, in English and Hinglish.
+const ASKS_TO_PLACE = /shall i place|should i place|place (it|this|the order)|confirm (the|this|your) order|order preview|place kar (doon|du|dun|de)|order kar (doon|du|dun|de)/i;
+
+/**
+ * Genie asked the user to confirm an order but didn't preview this turn: does the cart match
+ * what it described? Not when the cart is empty, or when the reply's prices leave out the
+ * cart's total (it described a dish it never put in the cart).
+ */
+export function confirmsWrongCart(replyText: string, cartTotal: number | null): boolean {
+  if (!ASKS_TO_PLACE.test(replyText)) return false;
+  if (!cartTotal) return true;
+  const prices = rupeeAmounts(replyText);
+  return prices.length > 0 && !prices.includes(cartTotal);
+}
+
 export function ungroundedPrices(text: string, grounded: { values: Set<number>; limits: Set<number> }): number[] {
-  const found = [...text.matchAll(/(?:₹|\bRs\.?\s?|\bINR\s?)\s?(\d[\d,]*(?:\.\d+)?)/gi)].map((m) => Math.round(Number(m[1].replace(/,/g, ""))));
+  const found = rupeeAmounts(text);
   const ok = (n: number) => {
     if (grounded.values.has(n)) return true;
     for (const a of grounded.values) {
@@ -370,7 +411,10 @@ async function previewIfMissing(
   const lastIndex = (name: string) => calls.map((c) => c.ok && c.name === name).lastIndexOf(true);
   const lastChange = lastIndex("add_to_cart");
   const lastPreview = lastIndex("preview_order");
-  if (lastChange < 0 || lastPreview > lastChange || calls.some((c) => c.ok && c.name === "place_order")) return;
+  // Only cart changes after the last order count: placing order 1 and starting order 2 in one
+  // turn (two restaurants) still needs order 2's preview.
+  const lastPlaced = lastIndex("place_order");
+  if (lastChange < 0 || lastPreview > lastChange || lastPlaced > lastChange) return;
 
   const preview = await connection.call("preview_order", {}).catch(() => null);
   if (!preview?.ok) return; // e.g. the cart is empty again
