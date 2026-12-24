@@ -85,6 +85,7 @@ one-use order tickets are enforced on the server for every client.
 
 **Safety in code**
 - Dishes that break the user's **diet or allergies** are hidden from search and refused by the cart, even when requested by id.
+- Anyone with an allergy is told on the ticket what the check **can't** cover, such as cross-contact in the kitchen.
 - Genie orders only after a **clear yes** to the ticket on screen, and asks a second time above ₹2,000.
 - **Hidden instructions** in restaurant text are removed before any model reads them.
 - Made-up prices, wrong dishes or quantities, and false "not available" replies are detected and corrected.
@@ -332,6 +333,7 @@ flowchart LR
 | The restaurant is closed | Refused: `RESTAURANT_CLOSED` |
 | The user asks about someone else's order | `ORDER_NOT_FOUND` |
 
+The injection filter can miss new wording, so nothing depends on it alone: `place_order` takes no dishes, prices or address, and every dish is checked again before an order is created.
 Every rule and its edge cases are in [docs/guardrails.md](docs/guardrails.md).
 
 ---
