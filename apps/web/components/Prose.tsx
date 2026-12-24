@@ -1,12 +1,25 @@
-// Renders the small amount of markdown Genie uses (paragraphs, lists, **bold**, *italic*, tables) as
+// Renders the small amount of markdown Genie uses (paragraphs, lists, **bold**, *italic*, `code`, tables) as
 // React elements, without injecting HTML.
 import { Fragment, type ReactNode } from "react";
 
+// The only link Genie's text can become: a group order's share page. The address is rebuilt from
+// the code, so it always opens this site; any other URL (say, from restaurant text) stays plain text.
+const GROUP_LINK = /^(?:\[([^\]]+)\]\()?(https?:\/\/[^\s)*`]+\/group\/([A-Z0-9]{6}))\)?$/;
+const TOKENS = /(\[[^\]\n]+\]\(https?:\/\/[^\s)*`]+\/group\/[A-Z0-9]{6}\)|https?:\/\/[^\s)*`]+\/group\/[A-Z0-9]{6}(?![A-Za-z0-9])|`[^`\n]+`|\*\*[^*]+\*\*|\*[^\s*](?:[^*]*[^\s*])?\*)/g;
+
 function inline(text: string): ReactNode[] {
   // *italic* needs a letter right inside both stars, so "2 * 3 * 4" stays as it is.
-  return text.split(/(\*\*[^*]+\*\*|\*[^\s*](?:[^*]*[^\s*])?\*)/g).map((part, i) => {
-    if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
-    if (part.length > 2 && part.startsWith("*") && part.endsWith("*")) return <em key={i}>{part.slice(1, -1)}</em>;
+  return text.split(TOKENS).map((part, i) => {
+    const link = GROUP_LINK.exec(part.replace(/^`(.*)`$/, "$1"));
+    if (link)
+      return (
+        <a key={i} href={`/group/${link[3]}`} target="_blank" rel="noopener">
+          {link[1] ?? link[2]}
+        </a>
+      );
+    if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) return <code key={i}>{part.slice(1, -1)}</code>;
+    if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{inline(part.slice(2, -2))}</strong>;
+    if (part.length > 2 && part.startsWith("*") && part.endsWith("*")) return <em key={i}>{inline(part.slice(1, -1))}</em>;
     return <Fragment key={i}>{part}</Fragment>;
   });
 }

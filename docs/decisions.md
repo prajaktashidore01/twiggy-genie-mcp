@@ -171,6 +171,12 @@ The rerun of those three passed. The five Hinglish intents then found a fourth p
 
     None of this changes how the 45 intents or the 30 messy chats are read: every message in them gives the same answer before and after.
 
+19. **Every quick-start button, tried live with a leftover cart (25 Dec).** Two of eight turns ended in "The AI service had a problem".
+    - *A finished ticket thrown away.* The dish was in the cart and the ticket was on screen; only the model's closing sentence had failed. The turn now ends in code with the ticket, the same budget, limit and swap notes, and the question, so the user's yes works. If the cart changed after the ticket, it isn't offered.
+    - *A correction nobody needed.* "Do you want to replace it...?" contains "place it", so the check for a missing ticket corrected a good answer and spent more model calls. The words are now matched whole. If the model fails during a real correction, the first answer stays, with a warning that it wasn't double-checked.
+    - *Instructions for the model shown to the user.* The trace printed the server's full error. It now says that the cart holds food from another restaurant.
+    - The group order link in the chat was plain text. It can now be clicked, and only links to our own group page can.
+
 ## 13. Over budget: a hard stop on the server, with a switch
 
 The brief asks for a second yes above ₹2,000. The user's own budget is a separate promise: the profile says "I want to spend about ₹500". I made going over it a hard stop on the server too (`acknowledged: ["OVER_BUDGET"]`), because a hidden budget trap might run through any MCP client, not only Genie, and a warning that a client ignores protects nobody.

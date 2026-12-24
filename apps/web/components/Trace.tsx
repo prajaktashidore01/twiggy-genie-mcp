@@ -25,6 +25,13 @@ const VERBS: Record<string, string> = {
   grounding_check: "Checked Genie's answer",
 };
 
+// A refused call didn't do what its verb says.
+const REFUSED: Record<string, string> = {
+  add_to_cart: "Didn't change the cart",
+  place_order: "Didn't place the order",
+  cancel_order: "Didn't cancel the order",
+};
+
 export function Trace({ rows }: { rows: TraceRow[] }) {
   if (!rows.length) return null;
   return (
@@ -35,7 +42,7 @@ export function Trace({ rows }: { rows: TraceRow[] }) {
             ? `Held: ${row.name.replace(/_/g, " ")}`
             : row.state === "running"
               ? `${VERBS[row.name] ?? row.name}…`
-              : (VERBS[row.name] ?? row.name);
+              : ((row.state === "fail" ? REFUSED[row.name] : undefined) ?? VERBS[row.name] ?? row.name);
         return (
           <details key={row.id} className={row.state}>
             <summary>

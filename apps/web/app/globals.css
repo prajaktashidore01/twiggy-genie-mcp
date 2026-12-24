@@ -282,6 +282,10 @@ textarea {
 .prose p:last-child {
   margin-bottom: 0;
 }
+.prose a {
+  color: var(--leaf);
+  overflow-wrap: anywhere;
+}
 .prose ul,
 .prose ol {
   margin: 0.25rem 0 0.5rem;

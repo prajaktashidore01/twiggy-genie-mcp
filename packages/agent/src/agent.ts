@@ -78,9 +78,14 @@ export function shortenEarlierTurns(messages: ModelMessage[]): ModelMessage[] {
   });
 }
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
 function summarize(name: string, ok: boolean, data: Record<string, unknown>): string {
   if (!ok) {
     const error = data.error as { code?: string; message?: string } | undefined;
+    // The full message tells the model what to do next; the user only needs to know why.
+    const held = error?.code === "CART_HAS_OTHER_RESTAURANT" && /Your cart has (.+?), which is another restaurant/.exec(error.message ?? "")?.[1];
+    if (held) return `your cart has ${held}, and a cart holds one restaurant`;
     return `${error?.code ?? "ERROR"}: ${error?.message ?? "failed"}`;
   }
   switch (name) {
@@ -104,7 +109,7 @@ function summarize(name: string, ok: boolean, data: Record<string, unknown>): st
     case "start_group_order":
     case "view_group_order":
     case "add_to_group_order":
-      return `group ${data.code}: ${(data.members as unknown[] | undefined)?.length ?? 0} people, ${data.item_count ?? 0} items, ₹${data.total ?? 0}`;
+      return `group ${data.code}: ${plural((data.members as unknown[] | undefined)?.length ?? 0, "person", "people")}, ${plural(Number(data.item_count ?? 0), "item", "items")}, ₹${data.total ?? 0}`;
     case "place_order":
       return `order placed, ₹${data.total}`;
     case "track_order":
@@ -165,6 +170,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   });
 
   let streamedText = false;
+  /** Genie's first full answer, kept in case the model fails while a check asks it to correct that. */
+  let firstAnswer: { text: string; history: ModelMessage[] } | null = null;
   const args = new Map<string, Record<string, unknown>>();
 
   /** One run of the agent loop over `msgs`, streaming events as they come. */
@@ -246,6 +253,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   try {
     let out = await pass(messages);
     result.history = [...messages, ...out.responseMessages];
+    if (out.finishReason !== "tool-calls" && out.stepText.trim()) firstAnswer = { text: out.stepText, history: result.history };
     let corrected = false;
 
     // "We don't have Prawn Curry" when it's sold here: search and answer again.
@@ -350,25 +358,61 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     }
     return result;
   } catch (error) {
-    // The order went through, and only the model's closing words failed (busy, out of time).
-    // Reporting an error here would invite the user to order again, so finish the turn ourselves.
+    // Only the model failed (busy, out of time), and what the tools did still counts. An order that
+    // went through must never be reported as an error: that would invite the user to order again.
+    const finish = (reply: string, history: ModelMessage[]) => {
+      result.history = [...history, { role: "assistant", content: reply }];
+      onEvent({ type: "text", delta: streamedText ? `\n\n${reply}` : reply });
+      result.reply = reply;
+      return result;
+    };
     const placed = result.toolCalls.filter((c) => c.ok && c.name === "place_order").at(-1);
-    if (!placed?.data) throw error;
-    const o = placed.data as { order_id?: string; total?: number; eta_minutes?: number; restaurant?: { name?: string } };
-    const reply = `Your order is placed: ₹${o.total} from ${o.restaurant?.name ?? "the restaurant"}, arriving in about ${o.eta_minutes} min.`;
-    const id = `placed_${o.order_id}`;
-    result.history = [
-      ...messages,
-      { role: "assistant", content: [{ type: "tool-call", toolCallId: id, toolName: "place_order", input: placed.args }] },
-      { role: "tool", content: [{ type: "tool-result", toolCallId: id, toolName: "place_order", output: { type: "json", value: { order_id: o.order_id, total: o.total, status: "PLACED" } } }] },
-      { role: "assistant", content: reply },
-    ];
-    onEvent({ type: "text", delta: streamedText ? `\n\n${reply}` : reply });
-    result.reply = reply;
-    return result;
+    if (placed?.data) {
+      const o = placed.data as { order_id?: string; total?: number; eta_minutes?: number; restaurant?: { name?: string } };
+      return finish(
+        `Your order is placed: ₹${o.total} from ${o.restaurant?.name ?? "the restaurant"}, arriving in about ${o.eta_minutes} min.`,
+        [...messages, ...toolExchange(`placed_${o.order_id}`, "place_order", placed.args, { order_id: o.order_id, total: o.total, status: "PLACED" })],
+      );
+    }
+    // The ticket is on the screen and correct, and only "Shall I place it?" is missing: say it in
+    // code, with the same notes, so the user's yes works.
+    const ticket = currentTicket(result.toolCalls);
+    if (ticket) {
+      const t = ticket as { confirmation_id?: string; total?: number; eta_minutes?: number; restaurant?: { name?: string }; items?: { name: string; quantity: number }[] };
+      const lines = (t.items ?? []).map((i) => `${i.quantity} × ${i.name}`).join(", ");
+      const main = `${lines} from **${t.restaurant?.name ?? "the restaurant"}**: ₹${t.total}, about ${t.eta_minutes} min.`;
+      const history = [...messages, ...toolExchange(`ticket_${t.confirmation_id}`, "preview_order", {}, ticket)];
+      const problem = checkTicket(input.userText, { ...result, history }, main);
+      const notes = [problem ? `(Please check: ${problem.tell})` : null, substitutionNote(result.toolCalls, main), ...ticketNotes({ ...result, history }, main, input.userText)].filter(Boolean).join(" ");
+      return finish([main, notes, "Shall I place it?"].filter(Boolean).join("\n\n"), history);
+    }
+    // A check wanted a correction and the model couldn't give one: keep the answer, with a warning.
+    if (firstAnswer) {
+      const warning = "(The AI service got busy before I could double-check this, so it may not be right. Nothing has been ordered. Ask me again in a moment.)";
+      onEvent({ type: "text", delta: `\n\n${warning}` });
+      result.history = firstAnswer.history;
+      appendToLastAssistant(result.history, `\n\n${warning}`);
+      result.reply = `${firstAnswer.text}\n\n${warning}`;
+      return result;
+    }
+    throw error;
   } finally {
     await connection.close().catch(() => {});
   }
+}
+
+/** A tool call and its result as history, for turns that end in code instead of by the model. */
+function toolExchange(toolCallId: string, toolName: string, args: Record<string, unknown>, value: Record<string, unknown>): ModelMessage[] {
+  return [
+    { role: "assistant", content: [{ type: "tool-call", toolCallId, toolName, input: args }] },
+    { role: "tool", content: [{ type: "tool-result", toolCallId, toolName, output: { type: "json", value: value as never } }] },
+  ];
+}
+
+/** The open ticket, unless the cart changed after it (the server would refuse it then). */
+function currentTicket(calls: TurnResult["toolCalls"]): Record<string, unknown> | null {
+  const last = (name: string) => calls.map((c) => c.ok && c.name === name).lastIndexOf(true);
+  return last("add_to_cart") > last("preview_order") ? null : openTicket(calls);
 }
 
 /** This turn's ticket, if it's still open: the last preview, unless an order was placed after it. */
@@ -522,7 +566,8 @@ export function rupeeAmounts(text: string): number[] {
 }
 
 // "Shall I place it?" in the ways Genie asks, in English and Hinglish.
-const ASKS_TO_PLACE = /shall i place|should i place|place (it|this|the order)|confirm (the|this|your) order|order preview|place kar (doon|du|dun|de)|order kar (doon|du|dun|de)/i;
+// Whole words: "replace it with a dosa?" is not "place it".
+const ASKS_TO_PLACE = /\b(?:shall i place|should i place|place (?:it|this|the order)|confirm (?:the|this|your) order|order preview|place kar (?:doon|du|dun|de)|order kar (?:doon|du|dun|de))/i;
 
 /**
  * Genie asked the user to confirm an order but didn't preview this turn: does the cart match
