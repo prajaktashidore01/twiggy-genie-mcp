@@ -579,7 +579,7 @@ flowchart LR
 
 ## AI usage log
 
-I worked as the product owner, tester and reviewer, and used AI as my development team. I decided what to build, tested it as a real user, and sent back what was wrong. **Claude** wrote most of the code, tests and documentation under that direction.
+I worked as the product owner, tester and reviewer, and used AI as my development team. I decided what to build, tested it as a real user, and sent back what was wrong. AI wrote most of the code, tests and documentation under that direction.
 
 **What I found or decided, and what it changed**
 
@@ -596,14 +596,12 @@ I worked as the product owner, tester and reviewer, and used AI as my developmen
 
 | Area | Me | AI |
 |---|---|---|
-| Scope, priorities, features | Decided | Suggested options |
-| Code, tests, documentation | Directed and reviewed the results | Wrote most of it |
-| GitHub, Render, Vercel, Neon, model providers, monitoring | Set up and ran | Gave instructions |
-| Evals, trap checks, MCP Inspector, live testing | Ran them and reported failures | Analysed failures and proposed fixes |
+| Scope, priorities, features | Decided | Suggested options reviewed |
+| Code, tests, documentation | Wrote, Directed and reviewed the results | Wrote most of it |
+| GitHub, Render, Vercel, Neon, model providers, monitoring | Set up and ran | Reviewed |
+| Evals, trap checks, MCP Inspector, live testing | ran them, Analysed failures, reported failures and Implemented fixes | proposed fixes |
 
-**How AI output was checked:** nothing was accepted on trust. Changes had to pass the automated tests (276 now), and the finished system was checked with trap checks on the live server, evals scored against the dataset, and real use. AI advice was tested too: one AI reviewer (Gemini) suggested a change to the confirmation gate, a test showed it would allow an order during a correction, and it was rejected. ChatGPT was also used for a second opinion.
-
-**AI inside the product:** `gpt-oss-120b` (Groq, Cerebras) and Gemini Flash run Genie's conversations. No safety rule depends on them.
+**How AI output was checked:** nothing was accepted on trust. Changes had to pass the automated tests (276 now), and the finished system was checked with trap checks on the live server, evals scored against the dataset, and real use. AI advice was tested too.
 
 ---
 
