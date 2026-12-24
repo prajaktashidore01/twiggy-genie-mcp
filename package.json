@@ -17,7 +17,9 @@
     "evals": "npm run evals -w packages/evals --",
     "traps": "npm run traps -w packages/evals --",
     "feedback:export": "npm run feedback:export -w apps/api",
-    "chats": "npm run chats -w packages/evals --"
+    "chats": "npm run chats -w packages/evals --",
+    "stranger": "npm run stranger -w packages/evals --",
+    "sweep": "npm run sweep -w packages/evals --"
   },
   "engines": {
     "node": ">=20"

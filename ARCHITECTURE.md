@@ -204,6 +204,23 @@ Each conversation is scored against the dataset itself, not the guardrail code: 
 
 Local development and every test run use PGlite (Postgres compiled to WebAssembly), so no database setup is needed: `npm install`, `npm run dev`, `npm test`.
 
+## Trade-offs
+
+| Decision | What we gain | What we give up |
+|---|---|---|
+| REST and MCP in one process, over one service layer | Every client gets the same rules; nothing to keep in step | They can't be scaled or deployed separately |
+| Confirmation id and gate in code, not in the prompt | A tricked model still can't order | An unusual way of saying yes may be asked for again |
+| Known words only for a yes or a vague request | Unknown wording never places an order | The word lists need new words over time |
+| Dish names and flags can block a dish; descriptions can never allow one | Injected or careless text can't make food "safe" | A safe dish can sometimes be hidden |
+| Going over the user's own budget needs agreement on the server | A budget trap is caught in any MCP client | One more step than the brief's ₹2,000 rule asks for |
+| Spelling vectors, not neural embeddings | No extra service, cost or memory on a free server | Search doesn't understand meaning |
+| Order status computed from time | Correct even after the server sleeps | It is a simulation, not a queue of real events |
+| Live tracking kept in memory | Simple and instant | Works on one server instance only |
+| Three model providers | A busy or exhausted provider doesn't end a chat | Replies can vary in style between providers |
+| Bearer tokens, not OAuth | Matches the brief's test contract; easy to connect | Users must copy a token into their client |
+
+The reasons behind each are in [docs/decisions.md](docs/decisions.md).
+
 ## Cost and scale
 
 | | |

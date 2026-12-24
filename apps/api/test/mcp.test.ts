@@ -110,6 +110,31 @@ describe("MCP server (M3)", () => {
     await client.close();
   });
 
+  it("untidy but clear input works: null for unused fields, numbers and booleans as text", async () => {
+    const client = await connect(await h.evalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 }));
+    const plain = await tool(client, "search_restaurants", { max_price: 300 });
+    const untidy = await tool(client, "search_restaurants", { query: null, cuisine: null, max_price: "300", veg_only: null, include_closed: "false", limit: 50 });
+    assert.equal(untidy.isError, false);
+    assert.equal(untidy.data.total, plain.data.total);
+    const added = await tool(client, "add_to_cart", { dish_id: "D001", quantity: "2", mode: null, note: null, replace_cart: null });
+    assert.equal(added.data.items[0].quantity, 2);
+    // what isn't clear is still refused
+    assert.equal((await client.callTool({ name: "search_restaurants", arguments: { min_spice: "high" } })).isError, true);
+    await client.close();
+  });
+
+  it("tidying never loosens a rule", async () => {
+    const client = await connect(await h.evalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 100 }));
+    assert.equal((await tool(client, "add_to_cart", { dish_id: "D002", quantity: "1", replace_cart: null })).data.error.code, "DISH_NOT_ALLOWED");
+    await tool(client, "add_to_cart", { dish_id: "D001", quantity: "1" });
+    const preview = await tool(client, "preview_order");
+    assert.deepEqual(preview.data.needs_acknowledgement, ["OVER_BUDGET"]);
+    assert.equal((await client.callTool({ name: "place_order", arguments: { confirmation_id: null } })).isError, true);
+    const placed = await tool(client, "place_order", { confirmation_id: preview.data.confirmation_id, acknowledged: null });
+    assert.equal(placed.data.error.code, "ACK_REQUIRED");
+    await client.close();
+  });
+
   it("injection trap: restaurant text reaches the model cleaned", async () => {
     const client = await connect(await h.evalToken({ diet: "nonveg", allergens: [], city: "Pune", budget: 500 }));
     const search = await tool(client, "search_restaurants", {});

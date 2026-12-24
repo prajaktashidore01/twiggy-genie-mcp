@@ -16,6 +16,7 @@ import { addToCart, viewCart } from "../services/cart.js";
 import { getMenu, searchRestaurants } from "../services/catalog.js";
 import { cancelOrder, getOrder, latestOrderId, placeOrder, previewOrder } from "../services/orders.js";
 import { getUser, readToken } from "../services/users.js";
+import { tidyMessage } from "./tidy.js";
 import { createGroupOrder, previewGroupOrder, setGroupItem, viewGroupOrder } from "../services/groups.js";
 
 const INSTRUCTIONS = `Twiggy food delivery. Typical flow: search_restaurants -> get_menu -> add_to_cart -> view_cart -> preview_order -> (user says yes) -> place_order -> track_order.
@@ -476,7 +477,7 @@ export function mountMcp(app: Express, db: Db): void {
     });
     try {
       await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
+      await transport.handleRequest(req, res, tidyMessage(req.body));
     } catch (error) {
       console.error("mcp request failed", error);
       if (!res.headersSent) {

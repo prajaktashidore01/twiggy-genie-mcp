@@ -221,6 +221,9 @@ const ACTS_ON_A_REQUEST = new Set(["search_restaurants", "get_menu", "add_to_car
 
 /** Decides whether the agent may send this tool call to the server right now. */
 export function checkToolCall(name: string, args: Record<string, unknown>, messages: ModelMessage[]): GateDecision {
+  // On purpose not `isUserMessage`: while Genie corrects itself, the latest message is its own
+  // [Genie check] note, which is never a yes. So nothing can be ordered or cancelled during a
+  // correction, even right after a real yes.
   const latestUser = messageText(messages.filter((m) => m.role === "user").at(-1) ?? { role: "user", content: "" });
 
   if (name === "cancel_order") {

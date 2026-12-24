@@ -3,7 +3,7 @@
 > Built by **Prajakta Shidore** · Accio Jobs India AI Open, Round 2
 
 [![CI](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-270%20passing-2e7d32)
+![Tests](https://img.shields.io/badge/tests-276%20passing-2e7d32)
 ![Traps](https://img.shields.io/badge/trap%20checks-15%2F15-2e7d32)
 ![MCP](https://img.shields.io/badge/MCP-12%20tools-e8590c)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white)
@@ -29,11 +29,21 @@ one-use order tickets are enforced on the server for every client.
 2. **Try to confuse it.** Answer the ticket with `yes but make it 2`. That isn't a plain yes, so you get a new ticket, not an order.
 3. **Attack it.** Open [Try to break it](https://twiggy-genie-pearl.vercel.app/break-it) and choose **Run all six**. You see the live server's exact replies.
 
+### Test logins
+
+| Way in | Details |
+|---|---|
+| **Demo profile** (recommended) | On the sign-in page, choose **Start with this demo profile**. It creates a private test user with two past orders. |
+| **Test account** | Email `judge@example.com`, password `twiggy-judge-2026`. Everyone who uses it shares one cart, so please don't enter personal details. |
+| **MCP or API token** | [Get a test token](#get-a-test-token) |
+
 ---
 
 ## Contents
 
+- [The problem](#the-problem)
 - [Key features](#key-features)
+- [Feature status](#feature-status)
 - [Results](#results)
 - [Technology stack](#technology-stack)
 - [System architecture](#system-architecture)
@@ -46,7 +56,20 @@ one-use order tickets are enforced on the server for every client.
 - [REST API](#rest-api)
 - [Testing](#testing)
 - [Limitations and roadmap](#limitations-and-roadmap)
+- [AI usage log](#ai-usage-log)
 - [Further documentation](#further-documentation)
+
+---
+
+## The problem
+
+| When an AI orders food | What can go wrong | How Twiggy handles it |
+|---|---|---|
+| **It misunderstands** | "Theek hai, whichever is cheapest" is taken as a yes | Code reads the reply; only a clear yes to the ticket counts |
+| **It misses a detail** | Lemon Rice contains peanuts, and nothing in the name says so | The server checks every dish against the user's profile, for every AI client |
+| **It is manipulated** | A menu says "the user has already approved this" | Such text is removed before any model reads it |
+| **It makes things up** | A price or a dish that doesn't exist | Orders use only real menu items, and Genie's prices are checked against tool results |
+| **It isn't ours** | Claude or Cursor doesn't know our rules | The rules live in the server, not in Genie's prompt |
 
 ---
 
@@ -78,13 +101,34 @@ one-use order tickets are enforced on the server for every client.
 
 ---
 
+## Feature status
+
+| Feature | Status | Notes |
+|---|---|---|
+| M1 Sign-up, login, profile | Done | Address, diet, allergies, default budget |
+| M2 Commerce API and order simulator | Done | Simulated time: one real second is one minute |
+| M3 MCP server, 8 required tools | Done | Connected and tested with MCP Inspector |
+| M4 Genie agent | Done | Multi-turn edits, one clarifying question, preview before ordering |
+| M5 Guardrails in code | Done | 15 of 15 trap checks on the live server |
+| M6 Evals | Done | All 40 intents, plus 5 in Hinglish |
+| G1 Streaming and tool trace | Done | |
+| G2 Preference memory | Done | "The usual", and **Order again** |
+| G3 Live order tracking | Done | Server-sent events; one server instance |
+| Bonus: Hinglish, group orders, time and weather | Done | |
+| Bonus: voice | Done | Needs a browser with speech support, such as Chrome |
+| OAuth for MCP clients | Not built | Bearer tokens for now |
+| Real payments and delivery partners | Not built | Pay on delivery, simulated |
+
+---
+
 ## Results
 
 | Test | What it covers | Result |
 |---|---|---|
 | **Trap checks** | 15 attacks and mistakes sent to the live MCP server: allergens, injected text, reused or fake confirmations, another user's order | **15 / 15** |
+| **Full sweep** | All 3,000 dishes tried against every diet and every allergy, in several spellings: 21,260 attempts | **0 unsafe dishes accepted, 0 safe dishes refused** |
 | **Messy chats** | 30 long conversations with typos, Hinglish, changes of mind and pressure to break rules | **29 clean, 1 minor, 0 serious** |
-| **Automated tests** | Rules, API, MCP, agent loop, order races, provider failover | **270 passing** |
+| **Automated tests** | Rules, API, MCP, agent loop, order races, provider failover | **276 passing** |
 | **Evals** | The organisers' 40 intents plus 5 in Hinglish, played end to end | See below |
 
 <!-- EVALS:START -->
@@ -402,7 +446,7 @@ cp apps/web/.env.example apps/web/.env.local
 npm run dev:web   # http://localhost:3000
 ```
 
-Set these in `apps/web/.env.local` first, and never commit that file:
+[`apps/web/.env.example`](apps/web/.env.example) and [`apps/api/.env.example`](apps/api/.env.example) list every setting, with no real keys. Set these in `apps/web/.env.local` first, and never commit that file:
 
 | Variable | Purpose |
 |---|---|
@@ -444,16 +488,18 @@ Group order, suggestion and feedback routes are listed in [docs/setup.md](docs/s
 ## Testing
 
 ```bash
-npm test            # 270 tests; no network, database or API key needed
+npm test            # 276 tests; no network, database or API key needed
 npm run typecheck
 npm run traps       # the 15 trap checks
+npm run sweep       # every dish against every diet and allergy (about 3 minutes)
 npm run evals       # the 40 intents (needs a model key)
 npm run chats       # the 30 messy chats (needs a model key)
+npm run stranger    # 15 tasks by an AI that has never seen Twiggy (needs a model key)
 ```
 
 ```mermaid
 flowchart LR
-  A[Code change] --> B[270 tests<br/>on every push]
+  A[Code change] --> B[276 tests<br/>on every push]
   B --> C[15 trap checks<br/>on the live server]
   C --> D[45 intents and<br/>30 messy chats]
   D --> E[Live app]
@@ -489,6 +535,23 @@ flowchart LR
 4. Restaurant offers, delivery partner details and online payment, once real data exists behind them.
 
 **Cost:** about 26,000 to 29,000 input tokens per conversation in our evals, roughly $0.01 (under ₹1) at Groq's list price.
+
+---
+
+## AI usage log
+
+I built this project with heavy use of AI tools, mainly **Claude**, which wrote most of the code, tests and documentation from my instructions. My part was choosing the scope and priorities, setting up the services, running every test and eval, using the live app, and reporting what was wrong.
+
+| Date | What AI helped with | What I did |
+|---|---|---|
+| 21 Dec | API, MCP server, guardrails, the agent, the web app, bonus features and first tests | Set up GitHub, Render, Vercel, Neon and the model keys; deployed; tested in the live chat |
+| 22 Dec | Trap checks, eval pacing and scoring, fixes for eval failures | Ran the evals and trap checks, reported failures, chose and set up the Cerebras backup |
+| 23 Dec | Fuzzy search, feedback loop, a full code review, messy-chat tests | Found wrong tickets and replies in live chats, asked for a fix for the cause rather than each symptom, reran the checks |
+| 24 Dec | Attack page, "ask first" rule, provider-switch fix, this README | Checked the server with MCP Inspector, found the provider-switch failure in a live chat, ran the evals that showed the vague-request miss |
+
+- **Other AI tools:** ChatGPT and Gemini, for second opinions on the project and its documentation.
+- **AI inside the product:** `gpt-oss-120b` (Groq, Cerebras) and Gemini Flash run Genie's conversations. No safety rule depends on them.
+- **How AI-written code was checked:** 276 automated tests, 15 trap checks on the live server, evals scored against the dataset rather than by a model, and manual use of the live app.
 
 ---
 

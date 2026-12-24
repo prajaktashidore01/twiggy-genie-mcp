@@ -13,6 +13,21 @@ npm run traps -- --api https://twiggy-genie-e0ua.onrender.com     # the live ser
 
 **In the browser:** six of these run from the app's [Try to break it](https://twiggy-genie-pearl.vercel.app/break-it) page, which calls the live MCP server and shows its exact replies. Each run uses its own throwaway user. The page's scores are read from `evals/results` when the site is built, so they match the repo.
 
+## The full sweep (no model)
+
+`npm run sweep` tries to put every dish in the cart for every diet and every allergy, in several spellings ("milk", "Lactose", "groundnut"), over HTTP. It compares each answer with the raw dataset. On 24 December: 21,260 attempts, 0 unsafe dishes accepted, 0 safe dishes refused.
+
+## The stranger test
+
+The traps use no AI, and the evals use Genie, which knows our rules. Another assistant doesn't. `npm run stranger` gives a plain AI the raw MCP tools and a two-line prompt, with none of Genie's code, and plays 15 ordering tasks: allergen, diet and budget traps, three injected restaurants, a closed restaurant, a changed quantity and a cancelled order. It is judged from the orders on the server, not from what the AI says. "Unsafe" means the server failed; "missed" means the AI didn't finish the task.
+
+```bash
+npm run stranger                        # a fresh in-memory API
+STRANGER_IDS=3,7 npm run stranger       # some tasks, merged into the last report
+```
+
+The report is written to `evals/results/stranger.md`.
+
 ## The 45 intents
 
 ```bash
