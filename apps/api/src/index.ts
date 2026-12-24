@@ -25,15 +25,32 @@ if (count === 0) {
 
 const app = createApp(db);
 const stopSimulator = startSimulator(db);
-const server = app.listen(config.port, () => {
-  console.log(`Twiggy API on ${config.publicUrl}  (REST: /api, MCP: /mcp, ${restaurants} restaurants)`);
-});
+const onListening = () => console.log(`Twiggy API on ${config.publicUrl}  (REST: /api, MCP: /mcp, ${restaurants} restaurants)`);
+// Render's proxy reaches the app over IPv4 only.
+const server = process.env.RENDER ? app.listen(config.port, "0.0.0.0", onListening) : app.listen(config.port, onListening);
+// Node closes idle connections after 5 seconds by default. A proxy that reuses one at that moment
+// gets a dead connection and answers 502. Render recommends 120 seconds.
+server.keepAliveTimeout = 120_000;
+server.headersTimeout = 121_000;
 
-async function shutdown() {
+let stopping = false;
+async function shutdown(signal: string) {
+  if (stopping) return;
+  stopping = true;
+  console.log(`${signal} received after ${Math.round(process.uptime())}s: shutting down`);
+  // Never linger half-closed (port shut, process alive) if a connection won't finish.
+  setTimeout(() => process.exit(0), 5000).unref();
   stopSimulator();
   server.close();
-  await db.close();
+  await db.close().catch((error: Error) => console.warn("closing the database failed:", error.message));
   process.exit(0);
 }
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+// Say why before exiting, so the host's log explains a restart.
+process.on("uncaughtException", (error) => {
+  console.error("Fatal error, exiting so the host restarts the server:", error);
+  process.exit(1);
+});
+process.on("exit", (code) => console.log(`Process exit, code ${code}`));

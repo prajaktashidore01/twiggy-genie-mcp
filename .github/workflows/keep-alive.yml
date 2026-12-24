@@ -13,4 +13,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping the API health check
-        run: curl --fail --silent --show-error --max-time 120 --retry 2 --retry-delay 10 https://twiggy-genie-e0ua.onrender.com/api/health
+        run: curl --fail --silent --show-error --max-time 120 --retry 5 --retry-delay 15 --retry-all-errors https://twiggy-genie-e0ua.onrender.com/api/health
