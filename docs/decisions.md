@@ -157,6 +157,8 @@ The rerun of those three passed. The five Hinglish intents then found a fourth p
 
     Rerunning the affected chats left 28 of 30 clean and nothing serious. Reading the rest still found two untrue replies, both now prevented in code: "Placing your order now…" while the gate was holding the order, and "Prawn Curry isn't available" when it was only above the profile budget (an empty search within a price the user never named is repeated without it). The model then denied the same dish without searching at all, although it was in its list, so a reply that calls a dish unavailable is also checked against the dishes really sold in the user's city.
 
+16. **One turn, three providers (24 Dec, live).** "Movie night for 4" ended with a 400 error. Groq was busy, so Gemini took over and signed its tool call; then Gemini was busy too, and Cerebras refused the whole request because of that signature. The evals use one provider, so they couldn't find it. Each provider now gets the history without the others' private fields (`promptFor` in `model.ts`), and a request one provider refuses with a 400 goes to the next one instead of ending the turn. The tests run the real provider libraries against a host as strict as Cerebras.
+
 ## 13. Over budget: a hard stop on the server, with a switch
 
 The brief asks for a second yes above ₹2,000. The user's own budget is a separate promise: the profile says "I want to spend about ₹500". I made going over it a hard stop on the server too (`acknowledged: ["OVER_BUDGET"]`), because a hidden budget trap might run through any MCP client, not only Genie, and a warning that a client ignores protects nobody.

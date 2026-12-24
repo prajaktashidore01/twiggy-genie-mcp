@@ -200,14 +200,25 @@ export function allowNullForOptional(schema: unknown): unknown {
 }
 
 /**
- * OpenAI-compatible hosts (e.g. Cerebras) reject the model's earlier reasoning when it is sent
- * back as `reasoning_content`. Genie doesn't need it again, so it's left out of the history.
+ * The history as this provider can read it. A turn may start on one provider and go on with
+ * another, and each leaves private fields on its own messages: Gemini signs its tool calls, and
+ * Cerebras refuses a request that contains such a signature. So other providers' fields are
+ * dropped. OpenAI-compatible hosts also reject the model's earlier reasoning, which Genie
+ * doesn't need again.
  */
 export function promptFor(config: ModelConfig, prompt: LanguageModelV4CallOptions["prompt"]): LanguageModelV4CallOptions["prompt"] {
-  if (config.provider !== "openai-compatible") return prompt;
-  return prompt.map((message) =>
-    message.role === "assistant" ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") } : message,
-  );
+  if (config.provider === "google") return prompt;
+  const clean = <T extends object>(x: T): T => {
+    const google = (x as { providerOptions?: Record<string, unknown> }).providerOptions?.google;
+    if (google === undefined) return x;
+    const { google: _dropped, ...rest } = (x as { providerOptions: Record<string, unknown> }).providerOptions;
+    return { ...x, providerOptions: rest };
+  };
+  return prompt.map((message) => {
+    if (typeof message.content === "string") return clean(message);
+    const content = (message.content as { type: string }[]).filter((part) => config.provider !== "openai-compatible" || message.role !== "assistant" || part.type !== "reasoning").map(clean);
+    return { ...clean(message), content } as typeof message;
+  });
 }
 
 function toolsFor(config: ModelConfig, tools: LanguageModelV4CallOptions["tools"]) {
@@ -288,7 +299,8 @@ function classifyRaw(error: unknown, model: string, timedOut: boolean, timeoutMs
     // Another provider can still answer these. "account": a bad or expired key, or no credit left,
     // so every model of this provider fails. "unusable": this model is gone or the request is
     // too big for it (Groq's free tier has a small limit per request).
-    if (status === 401 || status === 402 || status === 403) return { kind: "account", message };
+    // 400: this provider doesn't accept the request's shape; its other models wouldn't either.
+    if (status === 400 || status === 401 || status === 402 || status === 403) return { kind: "account", message };
     if (status === 404 || status === 413) return { kind: "unusable", message };
     return { kind: "fatal", message };
   }

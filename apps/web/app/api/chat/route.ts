@@ -57,15 +57,14 @@ export async function POST(request: Request) {
       } catch (error) {
         if (request.signal.aborted) return; // stopped by the user: nobody is listening
         const text = (error as Error).message ?? "Something went wrong.";
-        // Full detail in the server log; the provider's own message in the chat, so problems
-        // like a wrong model name or an exhausted quota are visible. Keys never appear in either.
+        // Full detail in the server log, a plain sentence in the chat. Keys never appear in either.
         console.error("[chat] turn failed:", text);
         const friendly = deadline.aborted
           ? "The AI service is very busy and Genie ran out of time on this one. Nothing was ordered: please send your message again."
           : /daily limit/i.test(text)
           ? `The AI model has used up its free quota for today (${text}). Please try again later.`
           : /LLM request failed/.test(text)
-          ? `The AI model returned an error. ${text.replace("LLM request failed", "Details").slice(0, 400)}`
+          ? "The AI service had a problem and Genie couldn't finish. Please send your message again."
           : /UNAUTHORIZED|invalid_token|Profile request failed \(401\)/i.test(text)
             ? "Your session has expired. Sign in again."
             : /fetch failed|ECONNREFUSED/i.test(text)
