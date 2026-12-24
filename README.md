@@ -34,7 +34,7 @@ one-use order tickets are enforced on the server for every client.
 | Way in | Details |
 |---|---|
 | **Demo profile** (recommended) | On the sign-in page, choose **Start with this demo profile**. It creates a private test user with two past orders. |
-| **Test account** | Email `judge@example.com`, password `twiggy-judge-2026`. Everyone who uses it shares one cart, so please don't enter personal details. |
+| **Test account** | Email `judge@example.com`, password `judge@123`. Everyone who uses it shares one cart, so please don't enter personal details. |
 | **MCP or API token** | [Get a test token](#get-a-test-token) |
 
 ---
