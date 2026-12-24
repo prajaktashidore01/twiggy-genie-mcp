@@ -5,24 +5,24 @@
 ### Order food from any AI assistant, safely
 
 Say *"something spicy under ₹300, no peanuts, I'm vegetarian"* in Claude, Cursor or Twiggy's own chat.<br>
-It finds real dishes, shows you a ticket, and orders **only after your yes**.
+It finds real dishes and shows you a ticket. **Unsafe food and unapproved tickets are refused by code, not by the AI.**
 
 [![CI](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-252%20passing-2e7d32)
+![Tests](https://img.shields.io/badge/tests-261%20passing-2e7d32)
 ![Traps](https://img.shields.io/badge/trap%20checks-15%2F15-2e7d32)
 ![MCP](https://img.shields.io/badge/MCP-12%20tools-e8590c)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js%2016-000000?logo=nextdotjs&logoColor=white)
 ![Postgres](https://img.shields.io/badge/Postgres-4169e1?logo=postgresql&logoColor=white)
 
-**[▶ Try Genie live](https://twiggy-genie-pearl.vercel.app)** &nbsp;|&nbsp; **[🔌 Connect your AI](#connect-your-ai-assistant)** &nbsp;|&nbsp; **[📐 Architecture](ARCHITECTURE.md)**
+**[▶ Try Genie live](https://twiggy-genie-pearl.vercel.app)** &nbsp;|&nbsp; **[🛡️ Try to break it](https://twiggy-genie-pearl.vercel.app/break-it)** &nbsp;|&nbsp; **[🔌 Connect your AI](#connect-your-ai-assistant)** &nbsp;|&nbsp; **[📐 Architecture](ARCHITECTURE.md)**
 
 <img src="docs/images/genie.png" alt="Genie showing its tool calls, an order ticket with the checks it passed, and an add-on that fits the budget" width="860">
 
 </div>
 
 > [!TIP]
-> No account needed: open the live app and tap **Start with this demo profile**.
+> No account needed. To order, tap **Start with this demo profile**. To test the safety rules, open [**Try to break it**](https://twiggy-genie-pearl.vercel.app/break-it) and run six real attacks against the live server.
 
 ---
 
@@ -49,7 +49,7 @@ An AI model can be persuaded, confused or simply wrong. With food, that can mean
 |---|---|---|
 | **Trap checks** | 15 attacks and mistakes sent straight to the live MCP server: allergens, injected text, reused or fake confirmations, another user's order | **15 / 15** |
 | **Messy chats** | 30 long conversations with changes of mind, typos, Hinglish and pressure to break rules | **0 serious problems**, 29 clean, 1 minor |
-| **Automated tests** | Rules, API, MCP, agent loop, order races | **252 passing** |
+| **Automated tests** | Rules, API, MCP, agent loop, order races | **261 passing** |
 | **Evals** | The organisers' 40 intents plus 5 in Hinglish, played end to end | Below |
 
 <!-- EVALS:START -->
@@ -113,7 +113,7 @@ flowchart LR
   class DB data
 ```
 
-Genie has no private shortcut. It orders through the same MCP server as Claude or Cursor, so the rules can't be bypassed by choosing another client.
+Genie has no private shortcut. It orders through the same MCP server as Claude or Cursor, so the server's rules can't be bypassed by choosing another client.
 
 ### One order, two locks
 
@@ -187,6 +187,7 @@ Every rule, with its edge cases: [docs/guardrails.md](docs/guardrails.md).
 | 🕘 **Remembers you** | "the usual" | Your past orders, or one tap on **Order again** |
 | 💡 **Explains itself** | Look under any ticket | **Why this** lists the checks passed; the trace shows every tool call |
 | 🍽️ **Suggests one extra** | Tap **Goes well with this** | A real dish from the same kitchen, chosen by code, inside your budget |
+| 🛡️ **Shows its proof** | Open **Try to break it** | Runs real attacks on the live server, shows its exact replies, and lists what Genie can't do yet |
 | 👎 **Learns from mistakes** | 👎 with a note | Bad answers export as new eval cases |
 
 ---
@@ -195,7 +196,7 @@ Every rule, with its edge cases: [docs/guardrails.md](docs/guardrails.md).
 
 ```mermaid
 flowchart LR
-  A[Code change] --> B[252 tests<br/>on every push]
+  A[Code change] --> B[261 tests<br/>on every push]
   B --> C[15 trap checks<br/>on the live server]
   C --> D[45 intents and<br/>30 messy chats]
   D --> E[Live app]
@@ -289,6 +290,7 @@ For the web chat, copy `apps/web/.env.example` to `apps/web/.env.local`, add a f
 | M5 Guardrails | `domain/guardrails.ts`, `domain/injection.ts`, `services/orders.ts`, `packages/agent/src/gate.ts`, `ticket.ts` |
 | M6 Evals | `packages/evals` |
 | G1 Streaming and trace, G2 memory, G3 live tracking | `apps/web`, `prompt.ts`, `/api/orders/events` |
+| Live safety page | `apps/web/app/break-it`, `apps/web/lib/attacks.ts` |
 | Bonus: Hinglish, voice, group orders, time and weather | `gate.ts`, `components/Voice.tsx`, `services/groups.ts`, `services/context.ts` |
 
 ---

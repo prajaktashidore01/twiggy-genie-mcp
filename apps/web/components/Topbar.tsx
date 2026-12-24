@@ -22,6 +22,9 @@ export function Topbar({ profile }: { profile: Profile | null }) {
           <span className="chip">Budget ₹{profile.budget}</span>
         </div>
       )}
+      <Link href="/break-it" className="link">
+        Try to break it
+      </Link>
       <Link href="/profile" className="link">
         Profile
       </Link>

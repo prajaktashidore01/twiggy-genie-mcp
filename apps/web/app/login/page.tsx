@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ALLERGENS, CITIES, DIETS, api, setToken, type Profile } from "@/lib/api";
@@ -116,6 +117,9 @@ export default function LoginPage() {
           <p>“Something spicy under ₹300 in 30 minutes. I&apos;m vegetarian, no peanuts.”</p>
           <p>Mysore Masala Dosa from Sweet Corner 85, ₹272, about 24 min. Shall I place it?</p>
         </div>
+        <Link href="/break-it" className="auth-proof">
+          Think you can trick it? Try to break it
+        </Link>
       </div>
 
       <div className="auth-form">

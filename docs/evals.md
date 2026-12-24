@@ -11,6 +11,8 @@ npm run traps -- --api https://twiggy-genie-e0ua.onrender.com     # the live ser
 
 15 checks straight against the MCP server, the way an outside agent calls it, with no LLM (so no quota, same result every time): allergen by tag and by synonym, vegetarian vs meat and egg, Jain root vegetables, a search that never shows a forbidden dish, a closed restaurant, all 8 injected descriptions, a made-up confirmation id, a reused preview, a cart changed after the preview, over-budget agreement, the ₹2,000 second yes, another user's order, and the delivery address. All 15 hold, and they also run in `npm test`.
 
+**In the browser:** six of these run from the app's [Try to break it](https://twiggy-genie-pearl.vercel.app/break-it) page, which calls the live MCP server and shows its exact replies. Each run uses its own throwaway user. The page's scores are read from `evals/results` when the site is built, so they match the repo.
+
 ## The 45 intents
 
 ```bash

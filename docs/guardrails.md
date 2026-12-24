@@ -16,7 +16,7 @@ These hold for Claude, Cursor, Genie or a script, because REST and MCP share one
 
 ## 2. In Genie, for its own replies and orders
 
-The server guarantees an order is *safe*. These rules make sure it is also the *right* one, and that Genie's words are true. They live in `packages/agent`.
+The server's rules keep an order *safe*. These rules make sure it is also the *right* one, and that Genie's words are true. They live in `packages/agent`.
 
 - **Price limits said in the chat:** "under 300", "within ₹450", "250 tak", "300 ke andar", "350 से कम" (not "under 30 minutes"). The server only knows the profile budget, so Genie's gate refuses `place_order` above a limit the user stated unless Genie told them how much over it is and they still said yes.
 - **A yes only counts after a preview:** the latest message must be an explicit yes (English, Hinglish or Hindi) given after the latest preview, for that preview's confirmation id; two separate yeses above ₹2,000.

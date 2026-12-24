@@ -28,9 +28,9 @@ interface UiMessage {
 
 // "Moments": one tap starts a real request, and each one exercises a different part of Genie.
 const MOMENTS: { label: string; prompt: string }[] = [
+  { label: "Spicy in 30 min", prompt: "Something spicy under ₹300 that arrives in 30 minutes" },
   { label: "Movie night for 4", prompt: "Movie night for 4 people: snacks for everyone, under ₹1,000" },
   { label: "Rainy evening", prompt: "It's raining. Something hot and crispy for evening snacks" },
-  { label: "Spicy in 30 min", prompt: "Something spicy under ₹300 that arrives in 30 minutes" },
   { label: "Light lunch, ₹250", prompt: "A light lunch under ₹250" },
   { label: "Feeling unwell", prompt: "I'm feeling unwell. Something light, mild and soothing" },
   { label: "Office lunch for 6", prompt: "Start a group order for an office lunch, 6 people" },

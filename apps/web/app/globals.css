@@ -1065,3 +1065,184 @@ p.feedback-thanks {
   font-style: italic;
   margin: 0.25rem 0 0;
 }
+
+/* ---------- try to break it ---------- */
+.proof {
+  min-height: 100dvh;
+}
+.proof-main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 2.5rem 1.25rem 4rem;
+}
+.proof-main h1 {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: clamp(2.25rem, 7vw, 3.5rem);
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+  margin: 0 0 0.9rem;
+}
+.proof-main h2 {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: var(--step-1);
+  line-height: 1.25;
+  margin: 0 0 0.2rem;
+}
+.proof-main section + section {
+  margin-top: 3rem;
+}
+.proof-main section + section > h2 {
+  font-size: var(--step-2);
+  margin-bottom: 1rem;
+}
+.proof-main a:not(.link, .wordmark) {
+  color: var(--leaf);
+  font-weight: 600;
+}
+.proof-lead {
+  font-size: var(--step-1);
+  color: var(--ink-soft);
+  max-width: 60ch;
+  margin: 0 0 1.5rem;
+}
+.attack-bar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 3.2rem;
+}
+.attack-bar p {
+  margin: 0;
+  font-weight: 600;
+  font-size: var(--step-1);
+}
+.attacks {
+  list-style: none;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  border-top: 1px solid var(--steel);
+}
+.attacks > li {
+  padding: 1.1rem 0;
+  border-bottom: 1px solid var(--steel);
+}
+.attack-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.attack-head p {
+  margin: 0;
+  color: var(--ink-soft);
+  max-width: 58ch;
+}
+.attack-head .btn {
+  flex: none;
+}
+.evidence {
+  margin-top: 0.9rem;
+  padding: 0.9rem 1rem;
+  background: var(--paper);
+  border: 1px solid var(--steel);
+  border-radius: var(--radius-s);
+  overflow-wrap: anywhere;
+}
+.evidence .verdict {
+  margin: 0 0 0.4rem;
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: var(--step-1);
+  color: var(--leaf);
+}
+.evidence.broke .verdict {
+  color: var(--chilli);
+}
+.evidence .server-said {
+  margin: 0;
+}
+.evidence .server-said span,
+.before-after dt {
+  display: block;
+  font-size: var(--step--1);
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.before-after {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  margin: 0;
+}
+.before-after dd {
+  margin: 0.15rem 0 0;
+}
+.evidence details {
+  margin-top: 0.7rem;
+  font-size: var(--step--1);
+}
+.evidence summary {
+  cursor: pointer;
+  color: var(--leaf);
+  font-weight: 600;
+}
+.evidence ol {
+  margin: 0.5rem 0 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.evidence ol span {
+  display: block;
+}
+.evidence ol .refused {
+  color: var(--chilli);
+  font-weight: 600;
+}
+.scores,
+.limits {
+  margin: 0;
+  display: grid;
+  gap: 1.1rem;
+}
+.scores dt {
+  font-size: var(--step-1);
+}
+.scores dt strong {
+  font-family: var(--display);
+  font-weight: 800;
+}
+.limits dt {
+  font-weight: 600;
+}
+.scores dd,
+.limits dd {
+  margin: 0.1rem 0 0;
+  color: var(--ink-soft);
+  max-width: 64ch;
+}
+.auth-art .auth-proof {
+  color: #fff;
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+@media (max-width: 600px) {
+  .before-after {
+    grid-template-columns: 1fr;
+  }
+  .topbar {
+    gap: 0.75rem;
+  }
+  .wordmark small {
+    display: none;
+  }
+  .topbar .link {
+    white-space: nowrap;
+  }
+  .topbar a.link,
+  .topbar button.link {
+    font-size: var(--step--1);
+  }
+}
