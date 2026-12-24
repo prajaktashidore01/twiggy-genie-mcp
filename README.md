@@ -78,7 +78,7 @@ cd twiggy-genie-mcp
 npm install
 npm run seed               # loads data/twiggy_genie_v1 (120 restaurants, 3,000 dishes)
 npm run dev                # API + MCP on http://localhost:4000
-npm test                   # 247 tests, plus one that needs a real Postgres (TEST_DATABASE_URL): agent gate and loop, guardrails, REST, MCP, the 15 traps, fuzzy search, feedback, eval scoring
+npm test                   # 252 tests, plus one that needs a real Postgres (TEST_DATABASE_URL): agent gate and loop, guardrails, REST, MCP, the 15 traps, fuzzy search, feedback, eval scoring
 ```
 
 Genie (the web chat) in a second terminal:
@@ -182,7 +182,7 @@ Genie adds seven rules of its own in code (`packages/agent`), on top of the serv
 - **Substitutes are named:** search reports `exact_matches`; when nothing has every word of what the user asked for ("paneer pakora") and Genie picks a partial match, the reply must say so. If it doesn't, the agent adds the sentence itself: "There's no paneer pakora on the menu here, so Kadai Paneer is the closest match."
 - **The cart matches the question:** if Genie asks "Shall I place it?" without previewing that turn, the agent looks at the real cart; when it's empty or its total isn't the price Genie quoted, one correction pass puts the described dish in the cart and previews it.
 
-**In the app:** one-tap moments on the empty chat ("Movie night for 4", "Rainy evening", "Feeling unwell", "Office lunch for 6"…); a **Why this** line on every order ticket listing the checks the order passed (diet, allergies avoided, budget, rating), straight from the server's preview; a **Cheaper option** button on the ticket; **Order again** on recent orders; and **👍/👎 on every reply** (see Feedback loop below). Group sizes ("for 4") set quantities, with every money rule applied to the total.
+**In the app:** one-tap moments on the empty chat ("Movie night for 4", "Rainy evening", "Feeling unwell", "Office lunch for 6"…); a **Why this** line on every order ticket listing the checks the order passed (diet, allergies avoided, budget, rating), straight from the server's preview; a **Cheaper option** button on the ticket; **Order again** on recent orders; **Goes well with this**, one add-on under the ticket (picked by code from the same restaurant's real menu, within the user's diet, allergies, budget and any limit said in the chat, and only added if they tap it); and **👍/👎 on every reply** (see Feedback loop below). Group sizes ("for 4") set quantities, with every money rule applied to the total.
 
 **Two restaurants in one request** ("biryani from one place and a dosa from another") become two orders, one after the other, like any delivery app: Genie previews the first, places it after the user's yes, then previews the second for its own yes. A cart holds one restaurant, the server's error explains this instead of suggesting `replace_cart`, and the gate holds a second `place_order` that tries to ride on the first yes.
 
@@ -259,7 +259,7 @@ Also from the good-to-haves: streaming replies with a tool trace (G1), "your usu
 - **No single model is a single point of failure:** Groq, then Gemini, then Cerebras, each with its own quota.
 - **Known limit:** live tracking pushes status changes from one instance's memory. With several instances this needs a shared channel (Postgres `LISTEN/NOTIFY` or Redis pub/sub).
 
-**Roadmap for production.** Cache search results per city and filters (menus change slowly); move live tracking to `LISTEN/NOTIFY`; OAuth for MCP, so Claude's own connector settings can sign users in; traces of every tool call (the AI SDK supports OpenTelemetry); and neural embeddings for dish search, so meanings match as well as spellings ("fritters" finding pakoras).
+**Roadmap for production.** Cache search results per city and filters (menus change slowly); move live tracking to `LISTEN/NOTIFY`; OAuth for MCP, so Claude's own connector settings can sign users in; traces of every tool call (the AI SDK supports OpenTelemetry); and neural embeddings for dish search, so meanings match as well as spellings ("fritters" finding pakoras). Product ideas left out on purpose, because the dataset has nothing real behind them and Genie must not make things up: today's offers (needs restaurants to set real discounts, applied by the server so totals and budgets stay right), a delivery partner's name and masked phone number (needs a partner app), and online payment (a gateway such as Razorpay, charged only after the user's yes). Orders are "pay on delivery" in this demo.
 
 **Business impact.** Ordering moves into any AI assistant the user already has (Claude, Cursor, or Twiggy's own Genie), not only Twiggy's app. Because the rules are enforced in code, no client can order a dish that breaks a user's allergy or diet, or order without their yes; the evals check this on every change.
 

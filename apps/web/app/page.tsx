@@ -7,7 +7,7 @@ import type { AgentEvent, ChatMessage } from "@twiggy/agent";
 import { Feedback, type Vote } from "@/components/Feedback";
 import { Prose } from "@/components/Prose";
 import { CartPanel, OrderPanel, RecentOrders, type Cart, type Order, type PastOrder } from "@/components/SidePanel";
-import { Ticket, type Preview } from "@/components/Ticket";
+import { Ticket, type Pairing, type Preview } from "@/components/Ticket";
 import { Topbar } from "@/components/Topbar";
 import { Trace, type TraceRow } from "@/components/Trace";
 import { VoiceControls, useVoice } from "@/components/Voice";
@@ -19,6 +19,7 @@ interface UiMessage {
   text: string;
   trace: TraceRow[];
   preview?: Preview;
+  pairing?: Pairing | null;
   error?: string;
   /** Stopped by the user before Genie finished. */
   stopped?: boolean;
@@ -252,7 +253,15 @@ export default function ChatPage() {
           case "preview": {
             const preview = event.preview as unknown as Preview;
             lastConfirmation.current = preview.confirmation_id;
-            update(genieId, (m) => ({ ...m, preview }));
+            update(genieId, (m) => ({ ...m, preview, pairing: null }));
+            // "Goes well with this", for the user's own cart (a group's items are the friends' choice).
+            if (!preview.items.some((i) => i.added_by)) {
+              api<{ cart_total: number; pairing: Pairing | null }>(`/api/cart/pairing${event.limit ? `?max_total=${event.limit}` : ""}`)
+                .then((r) => {
+                  if (r.cart_total === preview.total) update(genieId, (m) => (m.preview?.confirmation_id === preview.confirmation_id ? { ...m, pairing: r.pairing } : m));
+                })
+                .catch(() => {}); // only a suggestion
+            }
             break;
           }
           case "order": {
@@ -394,6 +403,8 @@ export default function ChatPage() {
                         busy={busy || m.id !== lastPreviewId}
                         onConfirm={() => send("Yes, place the order.")}
                         onChange={() => inputRef.current?.focus()}
+                        pairing={m.pairing}
+                        onAdd={(p) => send(`Add 1 x ${p.name} from ${m.preview!.restaurant.name} to this order`)}
                         onCheaper={() => send(`Show me cheaper options than ${m.preview!.items.map((i) => i.name).join(" and ")}`)}
                       />
                     )}

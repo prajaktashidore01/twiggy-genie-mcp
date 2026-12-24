@@ -26,6 +26,14 @@ export interface Preview {
   checks?: string[];
 }
 
+/** One add-on from the same restaurant, chosen by the API from the real menu. */
+export interface Pairing {
+  name: string;
+  price: number;
+  new_total: number;
+  reason: string;
+}
+
 interface Props {
   preview: Preview;
   placed: boolean;
@@ -34,9 +42,11 @@ interface Props {
   onChange(): void;
   /** Ask Genie for cheaper alternatives. */
   onCheaper?(): void;
+  pairing?: Pairing | null;
+  onAdd?(pairing: Pairing): void;
 }
 
-export function Ticket({ preview, placed, busy, onConfirm, onChange, onCheaper }: Props) {
+export function Ticket({ preview, placed, busy, onConfirm, onChange, onCheaper, pairing, onAdd }: Props) {
   const highValue = preview.needs_acknowledgement.includes("HIGH_VALUE");
   return (
     <section className={`ticket${placed ? " placed" : ""}`} aria-label="Order preview">
@@ -78,6 +88,18 @@ export function Ticket({ preview, placed, busy, onConfirm, onChange, onCheaper }
               <li key={check}>{check}</li>
             ))}
           </ul>
+        </div>
+      )}
+      <p className="meta">Pay on delivery (demo, no real payment)</p>
+      {!placed && pairing && onAdd && (
+        <div className="pairing">
+          <span className="why-label">Goes well with this</span>
+          <button className="btn btn-quiet" onClick={() => onAdd(pairing)} disabled={busy}>
+            + {pairing.name} ₹{pairing.price}
+          </button>
+          <span className="pairing-note">
+            {pairing.reason}, new total ₹{pairing.new_total}
+          </span>
         </div>
       )}
       {highValue && <p className="warn">This order is above ₹2,000, so Genie will ask you to confirm the amount a second time.</p>}

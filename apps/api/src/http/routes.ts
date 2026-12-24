@@ -7,6 +7,7 @@ import { AppError, type User } from "../domain/types.js";
 import { addToCart, clearCart, viewCart } from "../services/cart.js";
 import { dishesHere, getMenu, searchRestaurants } from "../services/catalog.js";
 import { addDemoHistory } from "../services/demo.js";
+import { pairingForCart } from "../services/pairing.js";
 import { deleteFeedback, feedbackSchema, feedbackStats, saveFeedback } from "../services/feedback.js";
 import { userContext } from "../services/context.js";
 import { createGroupOrder, joinGroupOrder, previewGroupOrder, setGroupItem, viewGroupOrder } from "../services/groups.js";
@@ -179,6 +180,12 @@ export function apiRouter(db: Db): Router {
   // ---- Cart ----
   router.get("/cart", auth, wrap(async (req, res) => {
     res.json(await viewCart(db, req.user!));
+  }));
+
+  // One add-on that goes with the cart, within the budget (and max_total, a limit said in the chat).
+  router.get("/cart/pairing", auth, wrap(async (req, res) => {
+    const { max_total } = z.object({ max_total: z.coerce.number().positive().max(10_000_000).optional() }).parse(req.query);
+    res.json(await pairingForCart(db, req.user!, max_total));
   }));
 
   router.post("/cart/items", auth, wrap(async (req, res) => {
