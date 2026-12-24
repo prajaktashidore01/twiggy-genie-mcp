@@ -150,8 +150,6 @@ The chat is shown at the top of this page, and the attack page under [Testing](#
 | G3 Live order tracking | Done | Server-sent events; one server instance |
 | Bonus: Hinglish, group orders, time and weather | Done | |
 | Bonus: voice | Done | Needs a browser with speech support, such as Chrome |
-| OAuth for MCP clients | Not built | Bearer tokens for now |
-| Real payments and delivery partners | Not built | Pay on delivery, simulated |
 
 ---
 
