@@ -623,6 +623,28 @@ describe("createModel: busy providers", () => {
     }
   });
 
+  it("a per-minute limit: moves on when told to wait too long, and waits for a slot on the last model", async () => {
+    const lines: string[] = [];
+    const warn = console.warn;
+    console.warn = (line: string) => void lines.push(line);
+    const long = await fakeProvider(() => 429, "Rate limit reached on tokens per minute (TPM). Please try again in 31.7s.");
+    const last = await fakeProvider((_m, n) => (n === 1 ? 429 : 200), "Requests per minute limit exceeded - too many requests sent.");
+    try {
+      const model = createModel({
+        provider: "openai-compatible", baseUrl: long.base, apiKey: "k", model: "main", retries: 1, retryDelayMs: 0,
+        backup: { provider: "openai-compatible", baseUrl: last.base, apiKey: "k", model: "last", retries: 1, retryDelayMs: 0 },
+      });
+      assert.equal(await ask(model), "hi from last");
+      assert.deepEqual(long.seen, ["main"], "no retry that must fail");
+      assert.deepEqual(last.seen, ["last", "last"]);
+      assert.ok(lines.some((l) => /last.*retrying in 13s/.test(l)), lines.join("\n"));
+    } finally {
+      console.warn = warn;
+      long.close();
+      last.close();
+    }
+  });
+
   it("with no other model, an overloaded one keeps its retries", async () => {
     const p = await fakeProvider((_model, n) => (n <= 3 ? 503 : 200));
     try {
@@ -841,7 +863,7 @@ describe("modelConfigFromEnv", () => {
     assert.equal(modelConfigFromEnv({ LLM_API_KEY: "k" }).backup, undefined);
   });
 
-  it("reads a second backup after the first", () => {
+  it("reads a second and third backup after the first", () => {
     const config = modelConfigFromEnv({
       LLM_API_KEY: "k",
       LLM_BACKUP_API_KEY: "g",
@@ -856,6 +878,9 @@ describe("modelConfigFromEnv", () => {
     assert.equal(config.backup?.backup?.model, "gpt-oss-120b");
     assert.equal(config.backup?.backup?.provider, "openai-compatible");
     assert.equal(config.backup?.backup?.noStreaming, true);
+    const third = modelConfigFromEnv({ LLM_API_KEY: "k", LLM_NO_STREAMING: "1", LLM_BACKUP_API_KEY: "g", LLM_BACKUP_MODEL: "a", LLM_BACKUP2_API_KEY: "c", LLM_BACKUP2_MODEL: "b", LLM_BACKUP3_API_KEY: "q", LLM_BACKUP3_MODEL: "openai/gpt-oss-20b" });
+    assert.equal(third.noStreaming, true);
+    assert.equal(third.backup?.backup?.backup?.model, "openai/gpt-oss-20b");
     // only the second one set: it becomes the backup
     assert.equal(modelConfigFromEnv({ LLM_API_KEY: "k", LLM_BACKUP2_API_KEY: "c", LLM_BACKUP2_MODEL: "gpt-oss-120b" }).backup?.model, "gpt-oss-120b");
   });

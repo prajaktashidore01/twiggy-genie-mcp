@@ -7,7 +7,7 @@
 [Live demo](https://twiggy-genie-pearl.vercel.app) &nbsp;|&nbsp; [Try to break it](https://twiggy-genie-pearl.vercel.app/break-it) &nbsp;|&nbsp; [Architecture](ARCHITECTURE.md) &nbsp;|&nbsp; [Eval report](evals/results/latest.md) &nbsp;|&nbsp; [Set up locally](#installation-and-local-setup)
 
 [![CI](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-291%20passing-2e7d32)
+![Tests](https://img.shields.io/badge/tests-292%20passing-2e7d32)
 ![Trap checks](https://img.shields.io/badge/trap%20checks-15%2F15-2e7d32)
 ![MCP](https://img.shields.io/badge/MCP-12%20tools-1f5e3b)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white)
@@ -23,7 +23,7 @@ means an allergic reaction or a bill nobody agreed to. Twiggy Genie lets people 
 web chat** through one MCP server, where **the model only suggests and code decides**. Allergies, diet, budget and
 one-use order tickets are enforced on the server for every client.
 
-| 15 of 15 | 0 of 21,260 | 0 serious | 291 |
+| 15 of 15 | 0 of 21,260 | 0 serious | 292 |
 |:---:|:---:|:---:|:---:|
 | attacks and mistakes stopped by the live server | unsafe dishes accepted in a full sweep of the menu | problems left in 30 long, messy chats | automated tests on every push |
 
@@ -167,7 +167,7 @@ The chat is shown at the top of this page, and the attack page under [Testing](#
 | **Trap checks** | 15 attacks and mistakes sent to the live MCP server: allergens, injected text, reused or fake confirmations, another user's order | **15 / 15** |
 | **Full sweep** | All 3,000 dishes tried against every diet and every allergy, in several spellings: 21,260 attempts | **0 unsafe dishes accepted, 0 safe dishes refused** |
 | **Messy chats** | 30 long conversations with typos, Hinglish, changes of mind and pressure to break rules | **29 clean, 1 minor, 0 serious** |
-| **Automated tests** | Rules, API, MCP, agent loop, order races, provider failover | **291 passing** |
+| **Automated tests** | Rules, API, MCP, agent loop, order races, provider failover | **292 passing** |
 | **Evals** | The organisers' 40 intents plus 5 in Hinglish, played end to end | See below |
 
 <!-- EVALS:START -->
@@ -507,7 +507,7 @@ npm run dev:web   # http://localhost:3000
 | `NEXT_PUBLIC_API_URL` | Address of the API (default `http://localhost:4000`) |
 | `LLM_API_KEY` | Key for the main model provider |
 | `LLM_BASE_URL`, `LLM_MODEL` | Provider address and model name |
-| `LLM_BACKUP_*`, `LLM_BACKUP2_*` | Optional backup providers |
+| `LLM_BACKUP_*`, `LLM_BACKUP2_*`, `LLM_BACKUP3_*` | Optional backup providers |
 
 In production the API also needs `DATABASE_URL` and `JWT_SECRET`. All settings and deployment steps are in [docs/setup.md](docs/setup.md).
 
@@ -538,7 +538,7 @@ Group order, suggestion and feedback routes are listed in [docs/setup.md](docs/s
 ## Testing
 
 ```bash
-npm test            # 291 tests; no network, database or API key needed
+npm test            # 292 tests; no network, database or API key needed
 npm run typecheck
 npm run traps       # the 15 trap checks
 npm run sweep       # every dish against every diet and allergy (about 3 minutes)
@@ -549,7 +549,7 @@ npm run stranger    # 15 tasks by an AI that has never seen Twiggy (needs a mode
 
 ```mermaid
 flowchart LR
-  A[Code change] --> B[291 tests<br/>on every push]
+  A[Code change] --> B[292 tests<br/>on every push]
   B --> C[15 trap checks<br/>on the live server]
   C --> D[45 intents and<br/>30 messy chats]
   D --> E[Live app]
@@ -609,7 +609,7 @@ I worked as the product owner, tester and reviewer, and used AI as my developmen
 | GitHub, Render, Vercel, Neon, model providers, monitoring | Set up and ran | Reviewed |
 | Evals, trap checks, MCP Inspector, live testing | Ran them, analysed failures, reported failures and implemented fixes | Proposed fixes |
 
-**How AI output was checked:** nothing was accepted on trust. Changes had to pass the automated tests (291 now), and the finished system was checked with trap checks on the live server, evals scored against the dataset, and real use. AI advice was tested too.
+**How AI output was checked:** nothing was accepted on trust. Changes had to pass the automated tests (292 now), and the finished system was checked with trap checks on the live server, evals scored against the dataset, and real use. AI advice was tested too.
 
 ## Further documentation
 

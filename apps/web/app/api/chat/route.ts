@@ -63,6 +63,8 @@ export async function POST(request: Request) {
           ? "The AI service is very busy and Genie ran out of time on this one. Nothing was ordered: please send your message again."
           : /daily limit/i.test(text)
           ? `The AI model has used up its free quota for today (${text}). Please try again later.`
+          : /LLM request failed \(429\)/.test(text)
+          ? "Genie is getting more messages than the AI service allows right now. Nothing was ordered: please wait a minute and send your message again."
           : /LLM request failed/.test(text)
           ? "The AI service had a problem and Genie couldn't finish. Please send your message again."
           : /UNAUTHORIZED|invalid_token|Profile request failed \(401\)/i.test(text)

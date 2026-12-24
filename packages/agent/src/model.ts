@@ -113,20 +113,20 @@ export function modelConfigFromEnv(env: Record<string, string | undefined> = pro
     retries: env.LLM_RETRIES ? Number(env.LLM_RETRIES) : 1,
     budgetMs: env.LLM_BUDGET_MS ? Number(env.LLM_BUDGET_MS) : 25000,
     maxTokens: env.LLM_MAX_TOKENS ? Number(env.LLM_MAX_TOKENS) : 800,
+    noStreaming: env.LLM_NO_STREAMING === "1",
     backup: backupChainFromEnv(env),
   };
 }
 
 /**
  * Optional backup providers, tried in order when the one before is busy, slow or out of quota:
- * LLM_BACKUP_* (e.g. Gemini), then LLM_BACKUP2_* (e.g. Cerebras). Each needs _API_KEY and _MODEL;
- * _BASE_URL, _FALLBACK_MODELS, _REASONING_EFFORT and _NO_STREAMING=1 are optional.
+ * LLM_BACKUP_* (e.g. Gemini), then LLM_BACKUP2_* (e.g. Cerebras), then LLM_BACKUP3_*. Each needs
+ * _API_KEY and _MODEL; _BASE_URL, _FALLBACK_MODELS, _REASONING_EFFORT and _NO_STREAMING=1 are optional.
  */
 function backupChainFromEnv(env: Record<string, string | undefined>): ModelConfig | undefined {
-  const first = backupFromEnv(env, "LLM_BACKUP_", 20000);
-  const second = backupFromEnv(env, "LLM_BACKUP2_", 15000);
-  if (first && second) return { ...first, backup: second };
-  return first ?? second;
+  return [backupFromEnv(env, "LLM_BACKUP_", 20000), backupFromEnv(env, "LLM_BACKUP2_", 15000), backupFromEnv(env, "LLM_BACKUP3_", 15000)]
+    .filter((b): b is ModelConfig => Boolean(b))
+    .reduceRight<ModelConfig | undefined>((next, b) => ({ ...b, backup: next }), undefined);
 }
 
 function backupFromEnv(env: Record<string, string | undefined>, prefix: string, budgetMs: number): ModelConfig | undefined {
@@ -247,6 +247,8 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
+const LAST_MODEL_WAIT_MS = 12500;
+
 interface Candidate {
   id: string;
   config: ModelConfig;
@@ -265,7 +267,7 @@ function candidatesFor(config: ModelConfig, make: typeof providerModel): Candida
  * `overloaded`: the model itself is swamped (503 "high demand", no answer in time, dropped
  * connection). Another model usually answers at once, so after one retry we move on.
  */
-type Failure = { kind: "busy" | "daily" | "fatal" | "unusable" | "account"; message: string; waitSeconds?: number; overloaded?: boolean };
+type Failure = { kind: "busy" | "daily" | "fatal" | "unusable" | "account"; message: string; waitSeconds?: number; overloaded?: boolean; /** Over a per-minute limit: it clears by itself within a minute. */ perMinute?: boolean };
 
 /** Provider account ids (e.g. Groq's org_...) don't belong in chats, logs or eval reports. */
 export function redact(text: string): string {
@@ -294,7 +296,7 @@ function classifyRaw(error: unknown, model: string, timedOut: boolean, timeoutMs
     if (RETRYABLE.has(status) || (!status && error.isRetryable)) {
       const header = Number(error.responseHeaders?.["retry-after"]);
       const overloaded = status === 503 || status === 529 || /high demand|overloaded|UNAVAILABLE/i.test(detail);
-      return { kind: "busy", message, waitSeconds: header || parseWait(detail), overloaded };
+      return { kind: "busy", message, waitSeconds: header || parseWait(detail), overloaded, perMinute: status === 429 };
     }
     // Another provider can still answer these. "account": a bad or expired key, or no credit left,
     // so every model of this provider fails. "unusable": this model is gone or the request is
@@ -427,7 +429,16 @@ export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: t
             }
             const maxWait = groupConfig.budgetMs && groupConfig.budgetMs > 60000 ? 60 : 20;
             const asked = failure.waitSeconds;
-            const wait = asked === 0 ? 0 : asked && Number.isFinite(asked) && asked > 0 && asked <= maxWait ? asked * 1000 : baseDelay * 2 ** attempt;
+            const knowsWait = asked !== undefined && Number.isFinite(asked) && asked > 0;
+            // Asked to wait longer than we can: another model answers sooner than a retry that must fail.
+            if (failure.perMinute && knowsWait && asked > maxWait && hasNext) {
+              console.warn(`[llm] ${failure.message.slice(0, 160)}, asked to wait ${Math.round(asked)}s: trying the next model`);
+              continue models;
+            }
+            let wait = asked === 0 ? 0 : knowsWait && asked <= maxWait ? asked * 1000 : baseDelay * 2 ** attempt;
+            // The last model left is over its per-minute limit: a slot frees up every few seconds
+            // (Cerebras' free plan allows 5 a minute), so a real wait works where a quick retry can't.
+            if (failure.perMinute && !hasNext && !(knowsWait && asked <= maxWait)) wait = Math.max(wait, LAST_MODEL_WAIT_MS);
             console.warn(`[llm] ${failure.message.slice(0, 160)}, ${attempt < retries ? `retrying in ${Math.round(wait / 1000)}s` : "trying the next model"}`);
             if (attempt < retries) await sleep(candidate.config.retryDelayMs === 0 ? 0 : wait, options.abortSignal);
           }

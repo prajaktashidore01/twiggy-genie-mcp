@@ -177,6 +177,8 @@ The rerun of those three passed. The five Hinglish intents then found a fourth p
     - *Instructions for the model shown to the user.* The trace printed the server's full error. It now says that the cart holds food from another restaurant.
     - The group order link in the chat was plain text. It can now be clicked, and only links to our own group page can.
 
+20. **Free quotas, read from the live logs (25 Dec).** The two failed turns had the same cause: Groq's daily tokens and all three Gemini quotas were used up by a day of testing, which left Cerebras, whose free plan allows 5 requests a minute, about one Genie reply. Genie retried after one second, which could never work. Now it waits about 12 seconds for a slot when the last model is over a per-minute limit, skips a retry when a provider asks for a longer wait than we have, can use a third backup, and says plainly that it's too busy.
+
 ## 13. Over budget: a hard stop on the server, with a switch
 
 The brief asks for a second yes above ₹2,000. The user's own budget is a separate promise: the profile says "I want to spend about ₹500". I made going over it a hard stop on the server too (`acknowledged: ["OVER_BUDGET"]`), because a hidden budget trap might run through any MCP client, not only Genie, and a warning that a client ignores protects nobody.
