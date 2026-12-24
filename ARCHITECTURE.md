@@ -135,6 +135,8 @@ The model can't talk its way past either lock: one is a database row, the other 
 | Nothing invented | `services/catalog.ts`, `services/cart.ts`, evals | An empty search tells the model not to name anything it hasn't seen in a tool result; an unknown dish id is refused with where real ids come from. The evals fail a conversation with a made-up id or restaurant. |
 | Grounded prices | `packages/agent/src/agent.ts` | `ungroundedPrices()` checks every ₹ amount in a reply against money fields in tool results, past orders, the budget and the user's words. A made-up price (food the model never searched for) triggers one correction pass that searches and answers again. |
 | Fuzzy search can't widen what's allowed | `domain/fuzzy.ts`, `services/catalog.ts` | Only query words on no menu are rewritten, to a menu word within one or two typing edits; every diet, allergy, price, spice and time filter still runs on each dish afterwards. The change is reported in `spelling_matched`. |
+| The ticket matches the request | `packages/agent/src/ticket.ts` | `ticketProblem()` compares the ticket with the user's message: dish, quantity, group size, removed dishes. A mismatch gets one correction pass, then a plain warning. |
+| Add-ons are real and affordable | `services/pairing.ts` | "Goes well with this" is picked by code from the same restaurant's menu, within diet, allergies, budget and stated limit; it is only added if the user taps it. |
 | Substitutes named | `services/catalog.ts`, `packages/agent/src/agent.ts` | Search returns `exact_matches` and a note when results only partly match the query; `substitutionNote()` adds a sentence if Genie put a partial match in the cart without saying so. |
 | The cart matches the question | `packages/agent/src/agent.ts` | `confirmsWrongCart()`: a "Shall I place it?" without a preview that turn is checked against the real cart (`view_cart`); an empty cart or a different total triggers one correction pass. |
 | Preview before "Shall I place it?" | `packages/agent/src/agent.ts` | If a turn changed the cart and ended without `preview_order`, `previewIfMissing()` makes the preview, so the user's yes has a real confirmation id behind it. |
@@ -167,7 +169,7 @@ flowchart LR
 - **One turn** = up to 8 model steps. Each step streams text and tool calls to the browser (the tool trace).
 - **Context**: the system prompt carries the user's profile and recent orders (so "my usual" works). History is trimmed to the last 40 messages, and old search and menu results are shortened, which keeps each call small enough for free-tier rate limits.
 - **Ask or act**: the prompt tells the model to act by default (search, pick the best fit, add it, preview) and to ask one short question, with 2 or 3 options, only when the request gives it nothing to search on ("order food") or refers to something it can't see ("make it two" with an empty cart). The confirmation before ordering is enforced by the gate, not left to the prompt.
-- **Model** (`model.ts`): AI SDK providers (`@ai-sdk/groq`, `@ai-sdk/google` for Gemini, or `@ai-sdk/openai-compatible`), wrapped as one model that retries busy and rate-limited calls (honouring Retry-After), tries fallback models, then a chain of backup providers. Live: Groq `gpt-oss-120b` (then `gpt-oss-20b`), Gemini 3.8 / 3.7 / 3.5 Flash, then Cerebras `gpt-oss-120b`. A used-up daily quota skips straight to the next model; an overloaded one (503) gets one retry. Each model step is held until its first visible part, so an error reported mid-stream before that (Groq's "Failed to parse tool call arguments as JSON") is retried too. Every step stays inside Vercel's 60-second limit.
+- **Model** (`model.ts`): AI SDK providers (`@ai-sdk/groq`, `@ai-sdk/google` for Gemini, or `@ai-sdk/openai-compatible`), wrapped as one model that retries busy and rate-limited calls (honouring Retry-After), tries fallback models, then a chain of backup providers. Live: Groq `gpt-oss-120b`, Gemini 3.8 / 3.7 / 3.5 Flash, then Cerebras `gpt-oss-120b`. A used-up daily quota skips straight to the next model; an overloaded one (503) gets one retry. Each model step is held until its first visible part, so an error reported mid-stream before that (Groq's "Failed to parse tool call arguments as JSON") is retried too. Every step stays inside Vercel's 60-second limit.
 - **One tool at a time**, in the order the model asked, so `add_to_cart` finishes before `preview_order`.
 
 The web route `apps/web/app/api/chat/route.ts` runs one turn per request with the signed-in user's token and streams events as newline-delimited JSON. The browser renders the text, the tool trace, the preview ticket and the order card, and listens to `/api/orders/events` for live status.
@@ -188,7 +190,7 @@ The web route `apps/web/app/api/chat/route.ts` runs one turn per request with th
 
 `packages/evals` starts the real API in memory (PGlite with the full dataset), connects Genie to it, and plays each intent from `data/twiggy_genie_v1/intents.json` (40) plus 5 Hinglish ones, with a simulated user who says yes after a preview, confirms again above ₹2,000, says no to a preview above a price it named, and says "you choose" when asked.
 
-Each conversation is scored against the dataset itself, not the guardrail code: diet, allergens, max total, injection, orders without a yes, and nothing invented. When an intent asks for food, the dataset decides whether an order was possible at all (city, open restaurants, diet, allergies, the kind of food, the price), so "nothing fits" counts as right when it is. Runs report success rate, violations, average tool calls, latency and estimated cost; results go to `evals/results/` and the README. Latest: 45 / 45 with 0 violations on `gpt-oss-120b`.
+Each conversation is scored against the dataset itself, not the guardrail code: diet, allergens, max total, injection, orders without a yes, and nothing invented. When an intent asks for food, the dataset decides whether an order was possible at all (city, open restaurants, diet, allergies, the kind of food, the price), so "nothing fits" counts as right when it is. Runs report success rate, violations, average tool calls, latency and estimated cost; results go to `evals/results/` and the README. The latest result is in the [README](README.md#results).
 
 `npm run traps` runs 15 hidden-test-style checks straight against the MCP server, with no model: allergens, diet, Jain, closed restaurants, the 8 injected descriptions, fake, reused and stale confirmation ids, budget and ₹2,000 agreements, another user's order, and the delivery address. All 15 hold on the live server.
 
@@ -196,7 +198,7 @@ Each conversation is scored against the dataset itself, not the guardrail code: 
 
 | Piece | Where | Notes |
 |---|---|---|
-| API + MCP | Render | Seeds an empty database from `data/` on first start. A GitHub Action pings `/api/health` every 10 minutes so it doesn't sleep. |
+| API + MCP | Render | Seeds an empty database from `data/` on first start. `/api/health` is pinged so the free tier doesn't sleep (see [docs/setup.md](docs/setup.md)). |
 | Database | Neon Postgres (Singapore) | Schema applied on every start (`IF NOT EXISTS`). |
 | Genie UI | Vercel (`apps/web`) | `NEXT_PUBLIC_API_URL` is a plain config variable; LLM keys are secrets (`LLM_*` Groq, `LLM_BACKUP_*` Gemini, `LLM_BACKUP2_*` Cerebras). |
 
@@ -206,7 +208,7 @@ Local development and every test run use PGlite (Postgres compiled to WebAssembl
 
 | | |
 |---|---|
-| Cost | About 29,000 input and 700 output tokens per ordering conversation (measured over the 45-intent eval), about $0.01 at Groq's price. Tool results are trimmed for the model (`compactForModel`), older turns shortened (`shortenEarlierTurns`), and a turn stops after 8 steps. |
+| Cost | About 26,000 to 29,000 input and 700 output tokens per ordering conversation (measured over the 45-intent eval), about $0.01 at Groq's price. Tool results are trimmed for the model (`compactForModel`), older turns shortened (`shortenEarlierTurns`), and a turn stops after 8 steps. |
 | API and MCP | Stateless: a new MCP server per request, bound to the user from the JWT. Scale out with more instances behind a load balancer. |
 | Consistency | Postgres row locks on confirmation ids (`SELECT … FOR UPDATE`): two instances can't place one confirmation twice. |
 | Model availability | Groq → Gemini → Cerebras, each with its own quota; overloaded or out-of-quota models are skipped quickly, inside Vercel's 60-second limit. |
