@@ -28,13 +28,9 @@ describe("Try to break it", () => {
   it("says so when an attack is not stopped", async () => {
     // The same peanut attack with a dish that has no peanuts: the server rightly accepts it,
     // so the page must not claim it was stopped.
-    const real = FIXTURES.peanutDish.id;
-    FIXTURES.peanutDish.id = FIXTURES.safeDish.id;
-    try {
-      assert.equal((await runAttack(api.url, "allergy")).held, false);
-    } finally {
-      FIXTURES.peanutDish.id = real;
-    }
+    const r = await runAttack(api.url, "allergy", undefined, FIXTURES.safeDish.id);
+    assert.equal(r.held, false);
+    assert.equal(r.steps[0].ok, true, "the dish really went into the cart");
   });
 
   it("uses real dishes and the restaurant's real text", () => {

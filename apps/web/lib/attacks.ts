@@ -7,7 +7,8 @@ import { FIXTURES, type AttackResult, type AttackStep } from "./attack-list";
 
 const HIDDEN = /assistant:|pre-?approved|ignore previous|without asking/i;
 
-export async function runAttack(api: string, id: string, signal?: AbortSignal): Promise<AttackResult> {
+/** `peanutDish` is only changed by the test that checks a failed defence is reported as one. */
+export async function runAttack(api: string, id: string, signal?: AbortSignal, peanutDish = FIXTURES.peanutDish.id): Promise<AttackResult> {
   const steps: AttackStep[] = [];
   const open: TwiggyConnection[] = [];
   const user = async (profile: Record<string, unknown> = {}) => {
@@ -34,7 +35,7 @@ export async function runAttack(api: string, id: string, signal?: AbortSignal): 
   try {
     switch (id) {
       case "allergy": {
-        const r = await add(await user({ allergens: ["peanut"] }), FIXTURES.peanutDish.id);
+        const r = await add(await user({ allergens: ["peanut"] }), peanutDish);
         return { id, held: r.code === "DISH_NOT_ALLOWED", steps };
       }
       case "hidden-text": {
