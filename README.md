@@ -34,7 +34,7 @@ one-use order tickets are enforced on the server for every client.
 | Way in | Details |
 |---|---|
 | **Demo profile** (recommended) | On the sign-in page, choose **Start with this demo profile**. It creates a private test user with two past orders. |
-| **Test account** | Email `judge@example.com`, password `judge@123`. Everyone who uses it shares one cart, so please don't enter personal details. |
+| **Test account** | Email `judge@example.com`, password `judge@123`. |
 | **MCP or API token** | [Get a test token](#get-a-test-token) |
 
 ---
@@ -595,9 +595,9 @@ I worked as the product owner, tester and reviewer, and used AI as my developmen
 | Area | Me | AI |
 |---|---|---|
 | Scope, priorities, features | Decided | Suggested options reviewed |
-| Code, tests, documentation | Wrote, Directed and reviewed the results | Wrote most of it |
+| Code, tests, documentation | Wrote, directed and reviewed the results | Wrote most of it |
 | GitHub, Render, Vercel, Neon, model providers, monitoring | Set up and ran | Reviewed |
-| Evals, trap checks, MCP Inspector, live testing | ran them, Analysed failures, reported failures and Implemented fixes | proposed fixes |
+| Evals, trap checks, MCP Inspector, live testing | Ran them, analysed failures, reported failures and implemented fixes | Proposed fixes |
 
 **How AI output was checked:** nothing was accepted on trust. Changes had to pass the automated tests (276 now), and the finished system was checked with trap checks on the live server, evals scored against the dataset, and real use. AI advice was tested too.
 
