@@ -34,6 +34,9 @@ export interface Pairing {
   reason: string;
 }
 
+/** We check what the menu says; only the kitchen knows what else its pans have touched. */
+export const ALLERGY_NOTE = "Allergens are checked against the menu's data. The kitchen may still handle them, so if your allergy is severe, ask the restaurant first.";
+
 interface Props {
   preview: Preview;
   placed: boolean;
@@ -90,6 +93,7 @@ export function Ticket({ preview, placed, busy, onConfirm, onChange, onCheaper, 
           </ul>
         </div>
       )}
+      {preview.checks?.some((check) => check.startsWith("No ")) && <p className="allergy-note">{ALLERGY_NOTE}</p>}
       <p className="meta">Pay on delivery (demo, no real payment)</p>
       {!placed && pairing && onAdd && (
         <div className="pairing">

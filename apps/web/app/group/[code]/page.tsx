@@ -5,6 +5,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { ALLERGY_NOTE } from "@/components/Ticket";
 import { Topbar } from "@/components/Topbar";
 import { api, getToken } from "@/lib/api";
 
@@ -215,6 +216,7 @@ export default function GroupPage() {
 
         <section aria-label="Menu">
           <h2>Your dishes</h2>
+          <p className="allergy-note">{ALLERGY_NOTE}</p>
           {!menu.length && <p className="notice">Loading the menu…</p>}
           {menu.map((d) => (
             <div className="menu-row" key={d.dish_id}>

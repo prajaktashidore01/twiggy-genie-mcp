@@ -1246,3 +1246,9 @@ p.feedback-thanks {
     font-size: var(--step--1);
   }
 }
+
+.allergy-note {
+  margin: 0.4rem 0;
+  font-size: var(--step--1);
+  color: var(--ink-soft);
+}

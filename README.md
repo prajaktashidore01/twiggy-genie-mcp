@@ -560,6 +560,7 @@ flowchart LR
 
 **Current limitations**
 - **Confirmation in other clients:** in Claude or Cursor the server demands a fresh ticket, but asking the user is up to that app. Genie enforces the user's yes in code.
+- **Allergies in the kitchen:** dishes are checked against the menu's allergen data and names. The app can't know about cross-contact, and the order ticket says so to anyone with an allergy.
 - **Search matches spelling, not meaning:** it doesn't know that "fritters" means pakoras.
 - **Simulated delivery:** restaurants are sample data, order status moves on a timer, and no money changes hands.
 - **Bearer tokens, not OAuth,** for MCP clients.

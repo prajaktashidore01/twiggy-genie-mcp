@@ -11,6 +11,7 @@ export const dynamic = "force-static";
 
 const LIMITS: [string, string][] = [
   ["Your yes, in other apps", "Genie checks your yes in code. In Claude or Cursor, the server still demands a fresh ticket, but asking you is up to that app."],
+  ["Allergies in the kitchen", "Twiggy checks what the menu lists for each dish. It can't know what else a kitchen handles, so anyone with a severe allergy should ask the restaurant."],
   ["Spelling, not meaning", "Search understands typos. It doesn't know that “fritters” means pakoras."],
   ["No real kitchen", "Restaurants and menus are sample data. Order status moves on a timer and no money changes hands."],
   ["The AI still varies", "Its choice of dish and its wording can differ between runs. The safety rules can't, because they are code."],

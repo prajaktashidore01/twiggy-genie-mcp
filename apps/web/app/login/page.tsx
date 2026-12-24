@@ -88,7 +88,7 @@ export default function LoginPage() {
         </label>
       </div>
       <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
-        <span>Allergies (Genie will never add these)</span>
+        <span>Allergies (dishes listed with these are blocked)</span>
         <div className="checks">
           {ALLERGENS.map((a) => (
             <label key={a.value}>
