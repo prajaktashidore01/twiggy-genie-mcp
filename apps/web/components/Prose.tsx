@@ -1,11 +1,14 @@
-// Renders the small amount of markdown Genie uses (paragraphs, lists, **bold**, tables) as
+// Renders the small amount of markdown Genie uses (paragraphs, lists, **bold**, *italic*, tables) as
 // React elements, without injecting HTML.
 import { Fragment, type ReactNode } from "react";
 
 function inline(text: string): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
-    part.startsWith("**") && part.endsWith("**") ? <strong key={i}>{part.slice(2, -2)}</strong> : <Fragment key={i}>{part}</Fragment>,
-  );
+  // *italic* needs a letter right inside both stars, so "2 * 3 * 4" stays as it is.
+  return text.split(/(\*\*[^*]+\*\*|\*[^\s*](?:[^*]*[^\s*])?\*)/g).map((part, i) => {
+    if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
+    if (part.length > 2 && part.startsWith("*") && part.endsWith("*")) return <em key={i}>{part.slice(1, -1)}</em>;
+    return <Fragment key={i}>{part}</Fragment>;
+  });
 }
 
 const cells = (line: string) =>
