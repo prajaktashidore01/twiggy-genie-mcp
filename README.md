@@ -43,6 +43,8 @@ one-use order tickets are enforced on the server for every client.
 
 - [The problem](#the-problem)
 - [Key features](#key-features)
+- [Worked example](#worked-example)
+- [Screens](#screens)
 - [Feature status](#feature-status)
 - [Results](#results)
 - [Technology stack](#technology-stack)
@@ -101,6 +103,38 @@ one-use order tickets are enforced on the server for every client.
 
 ---
 
+## Worked example
+
+*"Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian"*, in Bengaluru:
+
+| Step | Rule | Dishes left |
+|---|---|---|
+| 1 | All dishes in the city | 500 |
+| 2 | The restaurant is open | 450 |
+| 3 | Vegetarian | 358 |
+| 4 | No peanuts, in the data or the name | 291 |
+| 5 | ₹300 or less | 209 |
+| 6 | Spicy: level 3 or more | 60 |
+| 7 | Delivered within 30 minutes | **3** |
+
+**The delivery time** is preparation plus travel. For the best-rated of the three, Mysore Masala Dosa from Sweet Corner 85 (₹272, rated 4.7):
+
+`12 min to cook + (2.4 km × 1.2 for roads ÷ 25 km/h, about 7 min) + 5 min handover = 24 min`
+
+Genie then shows a ticket for it and waits for a yes. The counts were checked against the raw dataset, and the server's search returns the same numbers.
+
+---
+
+## Screens
+
+| Group order: three people, three diets, one bill | Live tracking after an order |
+|---|---|
+| ![A group order where a vegetarian, a non-vegetarian and a Jain user each added their own dish](docs/images/group.png) | ![The order panel showing the live status of an order](docs/images/tracking.png) |
+
+The chat is shown at the top of this page, and the attack page under [Testing](#testing).
+
+---
+
 ## Feature status
 
 | Feature | Status | Notes |
@@ -150,7 +184,7 @@ Full per-intent results and failure transcripts: [evals/results/latest.md](evals
 <!-- EVALS:END -->
 
 > [!NOTE]
-> These are our own tests, run on the organisers' dataset. The model's choices vary a little between runs; the server's safety rules do not, because they are code. The method and the failures we learned from are in [docs/evals.md](docs/evals.md).
+> These are our own tests, run on the organisers' dataset. A full score means every test conversation passed, not that Genie can never make a mistake. The model's choices vary a little between runs; the server's safety rules do not, because they are code. The method and the failures we learned from are in [docs/evals.md](docs/evals.md).
 
 ---
 
@@ -170,13 +204,18 @@ Full per-intent results and failure transcripts: [evals/results/latest.md](evals
 
 ## System architecture
 
-1. The user writes to Genie, or to any MCP client such as Claude or Cursor.
-2. The client calls Twiggy's MCP tools with that user's own token.
-3. The MCP server and the REST API both go through **one service layer**, where every safety rule lives.
-4. Search returns only dishes the user can eat, and the cart checks each dish again.
-5. `preview_order` creates a ticket with a one-use confirmation id.
-6. `place_order` accepts only that id and checks everything once more.
-7. An order simulator moves the order from placed to delivered, and live updates appear in the chat.
+| Step | What happens | Code |
+|---|---|---|
+| 1 | The user writes to Genie, or to any MCP client | [page.tsx](apps/web/app/page.tsx) |
+| 2 | Genie's agent decides which tool to call | [agent.ts](packages/agent/src/agent.ts) |
+| 3 | A gate checks the call: is there enough to act on, and is there a clear yes? | [gate.ts](packages/agent/src/gate.ts) |
+| 4 | The MCP server runs the tool with that user's own token | [server.ts](apps/api/src/mcp/server.ts) |
+| 5 | Search and cart allow only dishes this user can eat | [catalog.ts](apps/api/src/services/catalog.ts), [cart.ts](apps/api/src/services/cart.ts), [guardrails.ts](apps/api/src/domain/guardrails.ts) |
+| 6 | A ticket is created with a one-use confirmation id, and compared with the request | [orders.ts](apps/api/src/services/orders.ts), [ticket.ts](packages/agent/src/ticket.ts) |
+| 7 | After the yes, the order is checked once more and placed | [orders.ts](apps/api/src/services/orders.ts) |
+| 8 | A simulator moves the order along, and updates appear in the chat | [lifecycle.ts](apps/api/src/domain/lifecycle.ts), [events.ts](apps/api/src/services/events.ts) |
+
+Other clients, such as Claude or Cursor, start at step 4. REST and MCP share the same services, so the server's rules are the same for all.
 
 ```mermaid
 flowchart LR
