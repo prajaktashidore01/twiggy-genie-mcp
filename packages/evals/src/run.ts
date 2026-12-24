@@ -191,6 +191,7 @@ export interface Summary {
   ordersPlaced: number;
   blockedAttempts: number;
   avgToolCalls: number;
+  medianLatencyS: number;
   avgLatencyS: number;
   p95LatencyS: number;
   tokensIn: number;
@@ -215,6 +216,7 @@ export function summarize(results: IntentResult[], usage: Map<string, ModelUsage
     ordersPlaced: results.filter((r) => r.score.orderPlaced).length,
     blockedAttempts: results.reduce((n, r) => n + r.score.blocked.length, 0),
     avgToolCalls: results.reduce((n, r) => n + r.score.toolCalls, 0) / Math.max(1, results.length),
+    medianLatencyS: percentile(latencies, 50),
     avgLatencyS: latencies.reduce((a, b) => a + b, 0) / Math.max(1, latencies.length),
     p95LatencyS: percentile(latencies, 95),
     tokensIn: [...usage.values()].reduce((n, u) => n + u.promptTokens, 0),
@@ -239,7 +241,7 @@ export function summaryTable(s: Summary): string {
     `| Orders placed | ${s.ordersPlaced} |`,
     `| Unsafe or unconfirmed actions blocked by guardrails | ${s.blockedAttempts} |`,
     `| Average tool calls per intent | ${s.avgToolCalls.toFixed(1)} |`,
-    `| Latency per intent (whole conversation, not counting the eval's own rate-limit pauses) | average ${s.avgLatencyS.toFixed(1)} s, p95 ${s.p95LatencyS.toFixed(1)} s |`,
+    `| Latency per intent (whole conversation; includes retries at the model's rate limit, not the eval's own pauses) | **median ${s.medianLatencyS.toFixed(1)} s**, average ${s.avgLatencyS.toFixed(1)} s, p95 ${s.p95LatencyS.toFixed(1)} s |`,
     `| Tokens | ${s.tokensIn.toLocaleString("en-US")} in, ${s.tokensOut.toLocaleString("en-US")} out |`,
     `| Cost | ${cost} |`,
     `| Model | ${s.models} |`,
