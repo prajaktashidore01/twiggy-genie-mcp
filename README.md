@@ -333,6 +333,7 @@ flowchart LR
 | The restaurant is closed | Refused: `RESTAURANT_CLOSED` |
 | The user asks about someone else's order | `ORDER_NOT_FOUND` |
 
+The injection filter can miss new wording, so nothing depends on it alone: `place_order` takes no dishes, prices or address, and every dish is checked again before an order is created.
 Every rule and its edge cases are in [docs/guardrails.md](docs/guardrails.md).
 
 ---
