@@ -376,6 +376,10 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     }
     // The ticket is on the screen and correct, and only "Shall I place it?" is missing: say it in
     // code, with the same notes, so the user's yes works.
+    // If the dish is in the cart but the ticket wasn't made yet, make it now: nothing is ordered
+    // without the user's yes, and they are asked to check it, in case Genie meant to add more.
+    const unfinished = !currentTicket(result.toolCalls);
+    if (unfinished) await previewIfMissing(connection, result, onEvent).catch(() => {});
     const ticket = currentTicket(result.toolCalls);
     if (ticket) {
       const t = ticket as { confirmation_id?: string; total?: number; eta_minutes?: number; restaurant?: { name?: string }; items?: { name: string; quantity: number }[] };
@@ -383,7 +387,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       const main = `${lines} from **${t.restaurant?.name ?? "the restaurant"}**: ₹${t.total}, about ${t.eta_minutes} min.`;
       const history = [...messages, ...toolExchange(`ticket_${t.confirmation_id}`, "preview_order", {}, ticket)];
       const problem = checkTicket(input.userText, { ...result, history }, main);
-      const notes = [problem ? `(Please check: ${problem.tell})` : null, substitutionNote(result.toolCalls, main), ...ticketNotes({ ...result, history }, main, input.userText)].filter(Boolean).join(" ");
+      const notes = [unfinished ? "(The AI service got busy, so please check that this is everything you wanted.)" : null, problem ? `(Please check: ${problem.tell})` : null, substitutionNote(result.toolCalls, main), ...ticketNotes({ ...result, history }, main, input.userText)].filter(Boolean).join(" ");
       return finish([main, notes, "Shall I place it?"].filter(Boolean).join("\n\n"), history);
     }
     // A check wanted a correction and the model couldn't give one: keep the answer, with a warning.

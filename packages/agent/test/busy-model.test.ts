@@ -40,15 +40,31 @@ describe("the model fails in the middle of a turn", () => {
     assert.ok(t2.toolCalls.some((c) => c.name === "place_order" && c.ok));
   });
 
-  it("a ticket the cart has moved on from is not offered", async () => {
+  it("before the ticket: code makes it from the cart, says to check it, and never orders", async () => {
+    // Seen live: the dish was in the cart, then "the AI model has used up its free quota".
     const token = await veg();
-    await assert.rejects(
-      runTurn({
-        history: [], userText: "paneer tikka", token, mcpUrl: `${h.url}/mcp`,
-        model: scriptedModel([() => ({ calls: [call("add_to_cart", { dish_id: "D001" })] }), () => ({ calls: [call("preview_order")] }), () => ({ calls: [call("add_to_cart", { dish_id: "D001" })] }), busy]),
-      }),
-      /high demand/,
-    );
+    const events: AgentEvent[] = [];
+    const turn = await runTurn({
+      history: [], userText: "paneer tikka", token, mcpUrl: `${h.url}/mcp`, onEvent: (e) => events.push(e),
+      model: scriptedModel([() => ({ calls: [call("add_to_cart", { dish_id: "D001" })] }), busy]),
+    });
+    assert.ok(events.some((e) => e.type === "preview"), "the ticket is on screen");
+    assert.match(turn.reply, /₹260.*please check that this is everything you wanted.*Shall I place it\?$/s);
+    assert.equal((await h.call("GET", "/api/orders", token)).body.orders.length, 0);
+  });
+
+  it("a ticket the cart has moved on from is replaced by a new one", async () => {
+    const token = await veg(1000);
+    const turn = await runTurn({
+      history: [], userText: "paneer tikka", token, mcpUrl: `${h.url}/mcp`,
+      model: scriptedModel([() => ({ calls: [call("add_to_cart", { dish_id: "D001" })] }), () => ({ calls: [call("preview_order")] }), () => ({ calls: [call("add_to_cart", { dish_id: "D001" })] }), busy]),
+    });
+    assert.match(turn.reply, /2 × Paneer Tikka.*₹520/);
+  });
+
+  it("with nothing in the cart yet, it's an error", async () => {
+    const token = await veg();
+    await assert.rejects(runTurn({ history: [], userText: "paneer tikka", token, mcpUrl: `${h.url}/mcp`, model: scriptedModel([() => ({ calls: [call("search_restaurants")] }), busy]) }), /high demand/);
   });
 
   it("while correcting itself: the first answer stays, with a warning", async () => {

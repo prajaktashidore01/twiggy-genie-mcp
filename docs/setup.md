@@ -8,7 +8,7 @@ cd twiggy-genie-mcp
 npm install
 npm run seed               # loads data/twiggy_genie_v1 (120 restaurants, 3,000 dishes)
 npm run dev                # API + MCP on http://localhost:4000
-npm test                   # 292 tests, plus one that needs a real Postgres (TEST_DATABASE_URL): agent gate and loop, guardrails, REST, MCP, the 15 traps, fuzzy search, feedback, eval scoring
+npm test                   # 297 tests, plus one that needs a real Postgres (TEST_DATABASE_URL): agent gate and loop, guardrails, REST, MCP, the 15 traps, fuzzy search, feedback, eval scoring
 ```
 
 Genie (the web chat) in a second terminal:
@@ -87,7 +87,7 @@ Status follows PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVE
 
 ## Models
 
-**Model is a setting:** the live app uses Groq's `gpt-oss-120b` (`@ai-sdk/groq`); Gemini (`@ai-sdk/google`) or any OpenAI-compatible API works by changing `LLM_BASE_URL` and `LLM_MODEL` (the provider is picked from the URL, or set `LLM_PROVIDER`). When the model is busy (503), rate-limited (429) or slow, Genie retries once, tries `LLM_FALLBACK_MODELS`, and after about 25 seconds switches to a backup provider (`LLM_BACKUP_*`), then a second and a third one (`LLM_BACKUP2_*`, `LLM_BACKUP3_*`). If the last model left is over its per-minute limit, Genie waits about 12 seconds for a free slot instead of giving up. The live app runs Groq's gpt-oss-120b, with Gemini and then Cerebras (the same gpt-oss-120b) as backups, so a busy or used-up provider doesn't stop an order. A turn that still runs out of time stops a few seconds before Vercel's 60-second limit with a clear message, never a dropped connection. A used-up **daily** quota is not retried: Genie moves straight to the next model, since each has its own quota.
+**Model is a setting:** the live app uses Groq's `gpt-oss-120b` (`@ai-sdk/groq`); Gemini (`@ai-sdk/google`) or any OpenAI-compatible API works by changing `LLM_BASE_URL` and `LLM_MODEL` (the provider is picked from the URL, or set `LLM_PROVIDER`). When the model is busy (503), rate-limited (429) or slow, Genie retries once, tries `LLM_FALLBACK_MODELS`, and after about 25 seconds switches to a backup provider (`LLM_BACKUP_*`), then a second and a third one (`LLM_BACKUP2_*`, `LLM_BACKUP3_*`). If every model is out but some are only over a per-minute limit, Genie waits (up to 35 seconds) for the one that is free first instead of giving up. The live app runs Groq's gpt-oss-120b, with Gemini and then Cerebras (the same gpt-oss-120b) as backups, so a busy or used-up provider doesn't stop an order. A turn that still runs out of time stops a few seconds before Vercel's 60-second limit with a clear message, never a dropped connection. A used-up **daily** quota is not retried: Genie moves straight to the next model, since each has its own quota.
 
 ## Deployment
 

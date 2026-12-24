@@ -247,7 +247,11 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
-const LAST_MODEL_WAIT_MS = 12500;
+// When a provider doesn't say how long its per-minute limit lasts. Cerebras' free plan allows 5
+// requests a minute, so a slot frees up about every 12 seconds.
+const PER_MINUTE_WAIT_MS = 12500;
+/** How long one request may wait, in all, for a per-minute limit to clear once every model is out. */
+const MAX_LIMIT_WAIT_MS = 35000;
 
 interface Candidate {
   id: string;
@@ -371,6 +375,41 @@ export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: t
   for (let c: ModelConfig | undefined = config; c; c = c.backup) groups.push(candidatesFor(c, make));
 
   async function start<T>(options: LanguageModelV4CallOptions, call: (model: LanguageModelV4, o: LanguageModelV4CallOptions) => PromiseLike<T>) {
+    /** One request to one model. */
+    const request = async (candidate: Candidate): Promise<{ result: T } | { failure: Failure; error: unknown }> => {
+      await hooks.beforeCall?.(options);
+      const timeoutMs = candidate.config.timeoutMs ?? 20000;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const signal = options.abortSignal ? AbortSignal.any([options.abortSignal, controller.signal]) : controller.signal;
+      try {
+        const result = await call(candidate.model, {
+          ...options,
+          abortSignal: signal,
+          maxOutputTokens: options.maxOutputTokens ?? candidate.config.maxTokens,
+          temperature: options.temperature ?? candidate.config.temperature,
+          providerOptions: { ...providerOptionsFor(candidate.config), ...options.providerOptions },
+          prompt: promptFor(candidate.config, options.prompt),
+          tools: toolsFor(candidate.config, options.tools),
+        });
+        return { result };
+      } catch (error) {
+        if (options.abortSignal?.aborted) throw error;
+        return { failure: classify(error, candidate.id, controller.signal.aborted, timeoutMs), error };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    /** Models that are only over a per-minute limit, and when each can answer again. */
+    const limited = new Map<Candidate, { readyAt: number; message: string }>();
+    const noteLimit = (candidate: Candidate, failure: Failure) => {
+      const asked = failure.waitSeconds;
+      const ms = asked !== undefined && Number.isFinite(asked) && asked > 0 ? asked * 1000 : PER_MINUTE_WAIT_MS;
+      limited.set(candidate, { readyAt: Date.now() + ms, message: failure.message });
+    };
+
+    // With a single model (the evals), there is nowhere else to go: it keeps all its own retries.
+    const alone = groups.flat().length === 1;
     let lastError = "";
     let tried = 0;
     let daily = 0;
@@ -383,67 +422,64 @@ export function createModel(config: ModelConfig, hooks: ModelHooks = {}, make: t
         const hasNext = c < group.length - 1 || g < groups.length - 1;
         const retries = candidate.config.retries ?? 1;
         const baseDelay = candidate.config.retryDelayMs ?? 1000;
-        const timeoutMs = candidate.config.timeoutMs ?? 20000;
         for (let attempt = 0; attempt <= retries; attempt++) {
           if (groupConfig.budgetMs && Date.now() - started > groupConfig.budgetMs) {
             lastError = `${lastError || "LLM busy"} (gave up after ${Math.round((Date.now() - started) / 1000)}s)`;
             break models;
           }
-          await hooks.beforeCall?.(options);
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), timeoutMs);
-          const signal = options.abortSignal ? AbortSignal.any([options.abortSignal, controller.signal]) : controller.signal;
-          try {
-            const result = await call(candidate.model, {
-              ...options,
-              abortSignal: signal,
-              maxOutputTokens: options.maxOutputTokens ?? candidate.config.maxTokens,
-              temperature: options.temperature ?? candidate.config.temperature,
-              providerOptions: { ...providerOptionsFor(candidate.config), ...options.providerOptions },
-              prompt: promptFor(candidate.config, options.prompt),
-              tools: toolsFor(candidate.config, options.tools),
-            });
-            clearTimeout(timer);
-            return { result, model: candidate.id };
-          } catch (error) {
-            clearTimeout(timer);
-            if (options.abortSignal?.aborted) throw error;
-            const failure = classify(error, candidate.id, controller.signal.aborted, timeoutMs);
-            lastError = failure.message;
-            const otherProvider = g < groups.length - 1;
-            const elsewhere = failure.kind === "account" ? otherProvider : failure.kind === "unusable" && hasNext;
-            if (elsewhere) {
-              console.warn(`[llm] ${failure.message.slice(0, 160)}, trying the next ${failure.kind === "account" ? "provider" : "model"}`);
-              if (failure.kind === "account") break models;
-              continue models;
-            }
-            if (failure.kind !== "busy" && failure.kind !== "daily") throw new Error(failure.message, { cause: error });
-            if (failure.kind === "daily") {
-              daily++;
-              console.warn(`[llm] ${failure.message}, trying the next model`);
-              continue models;
-            }
-            if (failure.overloaded && attempt >= 1 && hasNext) {
-              console.warn(`[llm] ${failure.message.slice(0, 160)}, still overloaded: trying the next model`);
-              continue models;
-            }
-            const maxWait = groupConfig.budgetMs && groupConfig.budgetMs > 60000 ? 60 : 20;
-            const asked = failure.waitSeconds;
-            const knowsWait = asked !== undefined && Number.isFinite(asked) && asked > 0;
-            // Asked to wait longer than we can: another model answers sooner than a retry that must fail.
-            if (failure.perMinute && knowsWait && asked > maxWait && hasNext) {
-              console.warn(`[llm] ${failure.message.slice(0, 160)}, asked to wait ${Math.round(asked)}s: trying the next model`);
-              continue models;
-            }
-            let wait = asked === 0 ? 0 : knowsWait && asked <= maxWait ? asked * 1000 : baseDelay * 2 ** attempt;
-            // The last model left is over its per-minute limit: a slot frees up every few seconds
-            // (Cerebras' free plan allows 5 a minute), so a real wait works where a quick retry can't.
-            if (failure.perMinute && !hasNext && !(knowsWait && asked <= maxWait)) wait = Math.max(wait, LAST_MODEL_WAIT_MS);
-            console.warn(`[llm] ${failure.message.slice(0, 160)}, ${attempt < retries ? `retrying in ${Math.round(wait / 1000)}s` : "trying the next model"}`);
-            if (attempt < retries) await sleep(candidate.config.retryDelayMs === 0 ? 0 : wait, options.abortSignal);
+          const answer = await request(candidate);
+          if ("result" in answer) return { result: answer.result, model: candidate.id };
+          const { failure, error } = answer;
+          lastError = failure.message;
+          const otherProvider = g < groups.length - 1;
+          const elsewhere = failure.kind === "account" ? otherProvider : failure.kind === "unusable" && hasNext;
+          if (elsewhere) {
+            console.warn(`[llm] ${failure.message.slice(0, 160)}, trying the next ${failure.kind === "account" ? "provider" : "model"}`);
+            if (failure.kind === "account") break models;
+            continue models;
           }
+          if (failure.kind !== "busy" && failure.kind !== "daily") throw new Error(failure.message, { cause: error });
+          if (failure.kind === "daily") {
+            daily++;
+            console.warn(`[llm] ${failure.message}, trying the next model`);
+            continue models;
+          }
+          if (failure.overloaded && attempt >= 1 && hasNext) {
+            console.warn(`[llm] ${failure.message.slice(0, 160)}, still overloaded: trying the next model`);
+            continue models;
+          }
+          const maxWait = groupConfig.budgetMs && groupConfig.budgetMs > 60000 ? 60 : 20;
+          const asked = failure.waitSeconds;
+          const knowsWait = asked !== undefined && Number.isFinite(asked) && asked > 0;
+          // Over a per-minute limit, and the wait is long or unknown: a quick retry must fail, so ask
+          // another model now, and come back below if none of them can answer.
+          if (failure.perMinute && !alone && !(knowsWait && asked <= maxWait)) {
+            noteLimit(candidate, failure);
+            console.warn(`[llm] ${failure.message.slice(0, 160)}, needs ${knowsWait ? `${Math.round(asked)}s` : "a pause"}: trying the next model`);
+            continue models;
+          }
+          if (failure.perMinute && attempt === retries) noteLimit(candidate, failure);
+          const wait = asked === 0 ? 0 : knowsWait && asked <= maxWait ? asked * 1000 : Math.max(baseDelay * 2 ** attempt, failure.perMinute ? PER_MINUTE_WAIT_MS : 0);
+          console.warn(`[llm] ${failure.message.slice(0, 160)}, ${attempt < retries ? `retrying in ${Math.round(wait / 1000)}s` : "trying the next model"}`);
+          if (attempt < retries) await sleep(candidate.config.retryDelayMs === 0 ? 0 : wait, options.abortSignal);
         }
       }
+    }
+    // Every model failed, but some only need a pause: wait for the one that is free first. The
+    // turn's own deadline (abortSignal) still applies.
+    const giveUpAt = Date.now() + MAX_LIMIT_WAIT_MS;
+    for (let round = 0; round < 3 && limited.size; round++) {
+      const [candidate, { readyAt, message }] = [...limited].sort((a, b) => a[1].readyAt - b[1].readyAt)[0];
+      // The useful reason: "wait a minute", not another provider's "come back tomorrow".
+      lastError = message;
+      if (readyAt > giveUpAt) break;
+      const wait = Math.max(0, readyAt - Date.now()) + 300;
+      console.warn(`[llm] every model is out for now: waiting ${Math.round(wait / 1000)}s for ${candidate.id}`);
+      await sleep(candidate.config.retryDelayMs === 0 ? 0 : wait, options.abortSignal);
+      const answer = await request(candidate);
+      if ("result" in answer) return { result: answer.result, model: candidate.id };
+      if (answer.failure.perMinute) noteLimit(candidate, answer.failure);
+      else limited.delete(candidate);
     }
     if (tried > 0 && daily === tried) throw new DailyLimitError(lastError);
     throw new BusyError(lastError || "LLM request failed");

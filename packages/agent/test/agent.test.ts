@@ -8,7 +8,7 @@ import { after, before, describe, it } from "node:test";
 import { streamText } from "ai";
 import { startHarness, type Harness } from "../../../apps/api/test/helpers";
 import { confirmsWrongCart, groundedPrices, runTurn, substitutionNote, ungroundedPrices, type AgentEvent } from "../src/agent";
-import { BusyError, createModel, DailyLimitError, modelConfigFromEnv } from "../src/model";
+import { BusyError, createModel, DailyLimitError, modelConfigFromEnv, type ModelConfig } from "../src/model";
 import { lastTool, scriptedModel, toolOutputs, type ScriptedCall } from "../src/testing";
 
 let h: Harness;
@@ -623,25 +623,69 @@ describe("createModel: busy providers", () => {
     }
   });
 
-  it("a per-minute limit: moves on when told to wait too long, and waits for a slot on the last model", async () => {
+  /** Runs `fn` and returns what was logged meanwhile. */
+  const logged = async (fn: () => Promise<void>) => {
     const lines: string[] = [];
     const warn = console.warn;
     console.warn = (line: string) => void lines.push(line);
-    const long = await fakeProvider(() => 429, "Rate limit reached on tokens per minute (TPM). Please try again in 31.7s.");
-    const last = await fakeProvider((_m, n) => (n === 1 ? 429 : 200), "Requests per minute limit exceeded - too many requests sent.");
     try {
-      const model = createModel({
-        provider: "openai-compatible", baseUrl: long.base, apiKey: "k", model: "main", retries: 1, retryDelayMs: 0,
-        backup: { provider: "openai-compatible", baseUrl: last.base, apiKey: "k", model: "last", retries: 1, retryDelayMs: 0 },
-      });
-      assert.equal(await ask(model), "hi from last");
-      assert.deepEqual(long.seen, ["main"], "no retry that must fail");
-      assert.deepEqual(last.seen, ["last", "last"]);
-      assert.ok(lines.some((l) => /last.*retrying in 13s/.test(l)), lines.join("\n"));
+      await fn();
     } finally {
       console.warn = warn;
-      long.close();
-      last.close();
+    }
+    return lines.join("\n");
+  };
+  const TPM = "Rate limit reached on tokens per minute (TPM): Limit 8000. Please try again in 30.7s.";
+  const RPM = "Requests per minute limit exceeded - too many requests sent.";
+  const DAY = "Quota exceeded: GenerateRequestsPerDayPerProjectPerModel. Please retry in 11h57m0s";
+  const on = (base: string, model: string, backup?: ModelConfig): ModelConfig => ({ provider: "openai-compatible", baseUrl: base, apiKey: "k", model, retries: 1, retryDelayMs: 0, backup });
+
+  it("when every model is out, it waits for the one that only needs a pause", async () => {
+    // Seen live: the first model needed 31 s, and the user was told to come back tomorrow.
+    const first = await fakeProvider((_m, n) => (n === 1 ? 429 : 200), TPM);
+    const second = await fakeProvider(() => 429, DAY);
+    try {
+      const log = await logged(async () => assert.equal(await ask(createModel(on(first.base, "main", on(second.base, "daily")))), "hi from main"));
+      assert.deepEqual([first.seen, second.seen], [["main", "main"], ["daily"]]);
+      assert.match(log, /waiting 31s for main/);
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+
+  it("goes back to the model that is free soonest, and guesses 12 s when a provider doesn't say", async () => {
+    const slow = await fakeProvider(() => 429, TPM);
+    const soon = await fakeProvider((_m, n) => (n === 1 ? 429 : 200), RPM);
+    try {
+      const log = await logged(async () => assert.equal(await ask(createModel(on(slow.base, "slow", on(soon.base, "soon")))), "hi from soon"));
+      assert.deepEqual([slow.seen, soon.seen], [["slow"], ["soon", "soon"]], "no retries that must fail");
+      assert.match(log, /waiting 13s for soon/);
+    } finally {
+      slow.close();
+      soon.close();
+    }
+  });
+
+  it("if the pause wasn't enough, the reason is the per-minute limit, not another provider's daily one", async () => {
+    const first = await fakeProvider(() => 429, TPM);
+    const second = await fakeProvider(() => 429, DAY);
+    try {
+      await logged(() => assert.rejects(ask(createModel(on(first.base, "main", on(second.base, "daily")))), (e: Error) => /\(429\) for main/.test(e.message) && !/daily limit/.test(e.message)));
+      assert.equal(first.seen.length, 4, "one try and three pauses");
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+
+  it("a single model (the evals) keeps all its own retries", async () => {
+    const only = await fakeProvider((_m, n) => (n <= 6 ? 429 : 200), RPM);
+    try {
+      await logged(async () => assert.equal(await ask(createModel({ ...on(only.base, "only"), retries: 6 })), "hi from only"));
+      assert.equal(only.seen.length, 7);
+    } finally {
+      only.close();
     }
   });
 
