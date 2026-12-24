@@ -540,18 +540,31 @@ flowchart LR
 
 ## AI usage log
 
-I built this project with heavy use of AI tools, mainly **Claude**, which wrote most of the code, tests and documentation from my instructions. My part was choosing the scope and priorities, setting up the services, running every test and eval, using the live app, and reporting what was wrong.
+I worked as the product owner, tester and reviewer, and used AI as my development team. I decided what to build, tested it as a real user, and sent back what was wrong. **Claude** wrote most of the code, tests and documentation under that direction.
 
-| Date | What AI helped with | What I did |
+**What I found or decided, and what it changed**
+
+| My contribution | Result |
+|---|---|
+| Noticed in a live chat that Genie swapped a dish without saying so | Genie must now name a substitute as one |
+| Saw that fixing chats one by one wasn't working, and asked for a fix at the root | A check that compares every ticket with the request, and the 30 messy-chat tests |
+| Found a chat that failed when it moved between AI providers | Each provider now gets a history it can read; the evals could not have caught this |
+| Asked for our own version of the hidden tests | The full dish sweep and the stranger test; preparing them exposed a server that refused untidy input |
+| Asked for an add-on that raises the order value | **Goes well with this**, kept inside the user's budget |
+| Chose which ideas to build and which to leave out | One-tap requests, two-restaurant orders and feedback went in; fake payments and delivery partners stayed out |
+
+**How the work was split**
+
+| Area | Me | AI |
 |---|---|---|
-| 21 Dec | API, MCP server, guardrails, the agent, the web app, bonus features and first tests | Set up GitHub, Render, Vercel, Neon and the model keys; deployed; tested in the live chat |
-| 22 Dec | Trap checks, eval pacing and scoring, fixes for eval failures | Ran the evals and trap checks, reported failures, chose and set up the Cerebras backup |
-| 23 Dec | Fuzzy search, feedback loop, a full code review, messy-chat tests | Found wrong tickets and replies in live chats, asked for a fix for the cause rather than each symptom, reran the checks |
-| 24 Dec | Attack page, "ask first" rule, provider-switch fix, this README | Checked the server with MCP Inspector, found the provider-switch failure in a live chat, ran the evals that showed the vague-request miss |
+| Scope, priorities, features | Decided | Suggested options |
+| Code, tests, documentation | Directed and reviewed the results | Wrote most of it |
+| GitHub, Render, Vercel, Neon, model providers, monitoring | Set up and ran | Gave instructions |
+| Evals, trap checks, MCP Inspector, live testing | Ran them and reported failures | Analysed failures and proposed fixes |
 
-- **Other AI tools:** ChatGPT and Gemini, for second opinions on the project and its documentation.
-- **AI inside the product:** `gpt-oss-120b` (Groq, Cerebras) and Gemini Flash run Genie's conversations. No safety rule depends on them.
-- **How AI-written code was checked:** 276 automated tests, 15 trap checks on the live server, evals scored against the dataset rather than by a model, and manual use of the live app.
+**How AI output was checked:** nothing was accepted on trust. Changes had to pass the automated tests (276 now), and the finished system was checked with trap checks on the live server, evals scored against the dataset, and real use. AI advice was tested too: one AI reviewer (Gemini) suggested a change to the confirmation gate, a test showed it would allow an order during a correction, and it was rejected. ChatGPT was also used for a second opinion.
+
+**AI inside the product:** `gpt-oss-120b` (Groq, Cerebras) and Gemini Flash run Genie's conversations. No safety rule depends on them.
 
 ---
 
