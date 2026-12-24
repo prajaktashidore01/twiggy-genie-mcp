@@ -18,7 +18,7 @@ export type AgentEvent =
   | { type: "gate"; id: string; name: string; code: string; message: string }
   | { type: "cart"; cart: Record<string, unknown> }
   | { type: "preview"; preview: Record<string, unknown>; /** The price limit said in the chat, if any. */ limit?: number }
-  | { type: "order"; order: Record<string, unknown> }
+  | { type: "order"; order: Record<string, unknown>; /** True only when this turn placed it, not when it was tracked or cancelled. */ placed: boolean }
   /** A check caught a problem and a correction pass follows: made-up prices (invented), or a confirmation about a dish not in the cart (invented empty). `reason` is a few words for the trace. */
   | { type: "check"; invented: number[]; reason?: string };
 
@@ -218,7 +218,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
           onEvent({ type: "tool_result", id: part.toolCallId, name, ok, summary: summarize(name, ok, data), error });
           if (ok && (name === "add_to_cart" || name === "view_cart")) onEvent({ type: "cart", cart: data });
           if (ok && (name === "preview_order" || name === "preview_group_order")) onEvent({ type: "preview", preview: data, limit: statedLimit(messages) ?? undefined });
-          if (ok && (name === "place_order" || name === "track_order" || name === "cancel_order")) onEvent({ type: "order", order: data });
+          if (ok && (name === "place_order" || name === "track_order" || name === "cancel_order")) onEvent({ type: "order", order: data, placed: name === "place_order" });
           result.toolCalls.push({ name, args: args.get(part.toolCallId) ?? {}, ok, data });
           break;
         }
@@ -431,6 +431,8 @@ export function ticketNotes(result: Pick<TurnResult, "history" | "toolCalls">, r
   }
   const budget = Number(ticket.budget);
   if (ticket.over_budget === true && budget && !/budget|बजट/i.test(replyText)) notes.push(`(Heads up: ₹${total} is ₹${total - budget} over your ₹${budget} budget.)`);
+  // A restaurant in another city (the user moved, or searched there): say so before the yes.
+  if (typeof ticket.delivery_note === "string" && !/another city|different city/i.test(replyText)) notes.push(`(Please check: ${ticket.delivery_note})`);
   const amounts = rupeeAmounts(replyText);
   if (amounts.length && !amounts.includes(total)) notes.push(`(The total on the ticket is ₹${total}.)`);
   return notes;

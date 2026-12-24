@@ -71,6 +71,19 @@ const YES_WORDS = new Set(
   ).split(" "),
 );
 
+// Every word can be a yes-word and the message still ask for something first: "can you confirm the
+// total", "ok let me look", "haan bill bhejo". "Yes, I confirm the amount" and "looks good" are yeses.
+const MONEY_WORD = "(?:total|amount|price|bill)";
+const ASKS_TO_SEE = new RegExp(
+  [
+    `\\b(?:can|could)\\s+(?:you|u|i|we)\\b.*\\b(?:confirm|look|send|${MONEY_WORD})\\b`,
+    "\\blook\\b(?!\\s+(?:all\\s+|very\\s+|really\\s+|so\\s+)?(?:good|great|nice|fine|perfect|right|correct|awesome|cool))",
+    `^(?:(?:please|pls|plz|ok|okay)\\s+)?(?:confirm|send)\\s+(?:me\\s+)?(?:the\\s+|my\\s+)?${MONEY_WORD}\\b`,
+    `\\b${MONEY_WORD}\\s+(?:bhej|send)`,
+    `^(?:ok|okay|haan|han|ji|sure)[\\s,]+${MONEY_WORD}$`,
+  ].join("|"),
+);
+
 /** Words of the message a plain yes doesn't contain. `ticketWords` are allowed: "yes, order the dosa". */
 function otherWords(text: string, ticketWords: Set<string>): string[] {
   return text
@@ -83,7 +96,7 @@ function otherWords(text: string, ticketWords: Set<string>): string[] {
 export function isExplicitYes(text: string, ticketWords: Set<string> = new Set()): boolean {
   const t = text.trim().toLowerCase();
   if (!t || t.length > 80) return false;
-  if (NEGATIVE.test(t) || NEGATIVE_HI.test(t) || QUESTION.test(t) || QUESTION.test(t.replace(/^(?:ok|okay|yes|sure|haan|han|ji)[\s,]+/, "")) || asksForChange(t)) return false;
+  if (NEGATIVE.test(t) || NEGATIVE_HI.test(t) || QUESTION.test(t) || QUESTION.test(t.replace(/^(?:ok|okay|yes|sure|haan|han|ji)[\s,]+/, "")) || asksForChange(t) || ASKS_TO_SEE.test(t)) return false;
   if (!AFFIRMATIVE.test(t) && !AFFIRMATIVE_HI.test(t)) return false;
   return otherWords(t, ticketWords).length === 0;
 }
@@ -113,8 +126,15 @@ export function mustAskFirst(messages: ModelMessage[]): boolean {
   return said.length === 1 && isVagueRequest(messageText(said[0]));
 }
 
+// Talking about cancelling isn't asking for it: "how do I cancel?", "can I cancel later?". Genie
+// answers, and offers to cancel; a yes to that offer counts (agreedToCancel).
+const ABOUT_CANCELLING = /\b(?:how|what|when|why|until|policy|later|charges?|fees?|kaise|kab|can i|could i|if i)\b/i;
+// "Cancel the paneer and add a dosa" changes the cart; it doesn't cancel an order.
+const CHANGES_CART = (t: string) => /\badd\b/i.test(t) && !/\border\b/i.test(t);
+
 /** True when the user is asking to cancel, e.g. "cancel my order", "please cancel it". */
 export function asksToCancel(text: string): boolean {
+  if (ABOUT_CANCELLING.test(text) || CHANGES_CART(text)) return false;
   if (/(रद्द|कैंसल|कैंसिल)/.test(text)) return !/(मत|नहीं|नही)/.test(text);
   return /\bcancel\b/i.test(text) && !/\b(don'?t|do not|no need to|not)\s+cancel\b|\bcancel\s+(mat|nahi|nahin)\b/i.test(text);
 }
@@ -138,11 +158,20 @@ interface Preview {
   words: Set<string>;
 }
 
-// A price limit the user states in the chat: "under 300", "within ₹250", "max 400",
-// "250 tak", "300 ke andar", "300 se kam", "250 तक". Times and counts don't count:
-// "under 30 minutes", "30 minute ke andar", "for 2 people".
-const LIMIT_BEFORE = /\b(?:under|below|within|less than|max(?:imum)?|up ?to|not more than|no more than|budget(?: of| is)?)\s*(?:rs\.?|inr|₹)?\s*(\d{1,2},\d{3}|\d{2,5})\b(?!\s*(?:min|mins|minutes?|km|kms|people|persons?|log|plates?|pcs|pieces)\b)/i;
-const LIMIT_AFTER = /(?:₹|rs\.?\s*)?\b(\d{1,2},\d{3}|\d{2,5})\s*(?:rs\.?|rupees?|rupaye|rupay|₹)?\s*(?:tak\b|ke andar|ke under|se kam|ke niche|ke neeche|तक|के अंदर|से कम)/i;
+// A price limit the user states in the chat: "under 300", "within ₹250", "max 400", "300 max",
+// "300 or less", "under 1.5k", "250 tak", "300 ke andar", "300 se kam", "250 तक". Times, counts and
+// weights don't count: "under 30 minutes", "30 minute ke andar", "for 2 people", "under 500 calories".
+const AMOUNT = "(\\d{1,2},\\d{3}|\\d{1,2}(?:\\.\\d)?k|\\d{2,5})";
+const NOT_MONEY = "(?!\\s*(?:min|mins|minutes?|hours?|km|kms|people|persons?|log|plates?|pcs|pieces|k?cal|calories|g|gm|gms|grams?|ml)\\b)";
+const LIMIT_BEFORE = new RegExp(
+  `\\b(?:under|below|within|less than|max(?:imum)?|up ?to|not (?:more than|over|above)|no more than|budget(?: of| is)?|between\\s*(?:rs\\.?|₹)?\\s*\\d{2,5}\\s*(?:and|to|-))\\s*:?\\s*(?:rs\\.?|inr|₹)?\\s*${AMOUNT}\\b${NOT_MONEY}`,
+  "i",
+);
+const LIMIT_AFTER = new RegExp(
+  `(?:₹|rs\\.?\\s*)?\\b${AMOUNT}\\s*(?:rs\\.?|rupees?|rupaye|rupay|₹)?\\s*(?:tak\\b|ke andar|ke under|se kam|ke niche|ke neeche|max(?:imum)?\\b|or (?:less|under|below)\\b|(?:ka |ki )?budget\\b|तक|के अंदर|से कम)`,
+  "i",
+);
+const toRupees = (amount: string) => (/k$/i.test(amount) ? Math.round(parseFloat(amount) * 1000) : Number(amount.replace(/,/g, "")));
 
 /** Notes Genie's own checks add to the history; they have the user role but aren't the user's words. */
 export const CHECK_NOTE = "[Genie check]";
@@ -167,7 +196,7 @@ export function statedLimit(messages: ModelMessage[]): number | null {
     if (!isUserMessage(messages[i])) continue;
     const text = messageText(messages[i]);
     const match = text.match(LIMIT_BEFORE) ?? text.match(LIMIT_AFTER);
-    if (match) return Number(match[1].replace(/,/g, ""));
+    if (match) return toRupees(match[1]);
     if (!isExplicitYes(text)) newRequest = true;
   }
   return null;

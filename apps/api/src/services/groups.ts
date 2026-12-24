@@ -11,7 +11,7 @@ import { randomInt } from "node:crypto";
 import { config } from "../config.js";
 import type { Db, Queryable } from "../db/client.js";
 import { cartPrepMinutes, estimateEta, userPoint } from "../domain/eta.js";
-import { checkDish } from "../domain/guardrails.js";
+import { checkDish, dishAllergens } from "../domain/guardrails.js";
 import { openState } from "../domain/hours.js";
 import { AppError, type Dish, type Restaurant, type User } from "../domain/types.js";
 import type { CartLine } from "./cart.js";
@@ -150,7 +150,7 @@ async function groupLines(q: Queryable, group: GroupRow, opts: { enforce: boolea
       line_total: row.price * row.quantity,
       food_type: row.food_type,
       spice_level: row.spice_level,
-      allergens: row.allergens,
+      allergens: dishAllergens(row),
       note: "",
       added_by: row.display_name,
       added_by_user_id: row.user_id,

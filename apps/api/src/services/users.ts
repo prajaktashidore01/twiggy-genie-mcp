@@ -27,11 +27,13 @@ export const signupSchema = profileSchema.extend({
 });
 
 // The judges' contract: {"diet", "allergens", "city", "budget"}
+// Harmless differences are accepted: "Veg", "non-veg", "500" as text, null for "not given".
+const orDefault = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (v === null ? undefined : v), schema);
 export const evalProfileSchema = z.object({
-  diet: z.enum(["veg", "jain", "eggetarian", "nonveg"]),
-  allergens: z.array(z.string()).default([]),
+  diet: z.preprocess((v) => (typeof v === "string" ? v.trim().toLowerCase().replace(/^non[ _-]?veg.*$/, "nonveg").replace(/^vegetarian$/, "veg") : v), z.enum(["veg", "jain", "eggetarian", "nonveg"])),
+  allergens: orDefault(z.array(z.string()).default([])),
   city: z.string().trim().min(1),
-  budget: z.number().positive().max(10_000_000).default(500),
+  budget: orDefault(z.coerce.number().positive().max(10_000_000).default(500)),
   address: z.string().optional(),
   lat: z.number().optional(),
   lng: z.number().optional(),

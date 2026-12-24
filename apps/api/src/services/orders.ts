@@ -7,7 +7,7 @@
 // that has never been used. The server, not the model, decides whether an order may exist.
 import { config } from "../config.js";
 import type { Db, Queryable } from "../db/client.js";
-import { cartPrepMinutes, estimateEta, userPoint } from "../domain/eta.js";
+import { cartPrepMinutes, deliveryNote, estimateEta, userPoint } from "../domain/eta.js";
 import { checkDish, normalizeAllergens } from "../domain/guardrails.js";
 import { openState } from "../domain/hours.js";
 import { CANCELLABLE, simulatedMinutes, statusAfter, stepsBetween, timeline } from "../domain/lifecycle.js";
@@ -105,6 +105,7 @@ export async function previewOrder(db: Db, user: User, now = new Date()) {
     );
     const lines = cart.items.map((i) => `${i.quantity} x ${i.name} (₹${i.line_total})`).join(", ");
     const budgetNote = overBudget ? ` Note: this is ₹${cart.total - user.budget} above your budget of ₹${user.budget}.` : "";
+    const cityNote = deliveryNote(restaurant, user, eta.totalMinutes);
     const extra = [
       needs.includes("HIGH_VALUE")
         ? ` This order is above ₹${config.highValueRupees}, so it needs a second, explicit yes. Pass acknowledged with "HIGH_VALUE" only after the user agrees to the amount again.`
@@ -126,8 +127,9 @@ export async function previewOrder(db: Db, user: User, now = new Date()) {
       needs_acknowledgement: needs,
       over_budget: overBudget,
       budget: user.budget,
+      ...(cityNote ? { delivery_note: cityNote } : {}),
       checks: orderChecks(user, restaurant.rating, cart.total),
-      message_for_user: `Order from ${restaurant.name}: ${lines}. Total ₹${cart.total}, arriving in about ${eta.totalMinutes} min.${budgetNote} Shall I place it?${extra}`,
+      message_for_user: `Order from ${restaurant.name}: ${lines}. Total ₹${cart.total}, arriving in about ${eta.totalMinutes} min.${budgetNote}${cityNote ? ` Note: ${cityNote}` : ""} Shall I place it?${extra}`,
       instructions_for_agent:
         "Show this preview to the user and wait for an explicit yes. Only then call place_order with this confirmation_id. If the cart changes, call preview_order again.",
     };
@@ -296,20 +298,22 @@ export async function listOrders(db: Db, user: User, limit = 10) {
 }
 
 export async function cancelOrder(db: Db, user: User, orderId: string, reason = "Cancelled by the user", now = new Date()) {
-  await db.tx(async (q) => {
+  // Too late to cancel is returned, not thrown, inside the transaction: throwing would undo the
+  // status step advanceOrder just recorded and announced, and it would be announced twice.
+  const tooLate = await db.tx(async (q) => {
     const order = await advanceOrder(q, await loadOrder(q, user, orderId), now);
-    if (!CANCELLABLE.includes(order.status)) {
-      throw new AppError("CANNOT_CANCEL", `The order is ${order.status.replace(/_/g, " ").toLowerCase()} and can no longer be cancelled.`, 409, {
-        status: order.status,
-      });
-    }
+    if (!CANCELLABLE.includes(order.status)) return order.status;
     const [updated] = await q.query(
       "UPDATE orders SET status = 'CANCELLED', status_at = $3, cancelled_reason = $4 WHERE id = $1 AND status = $2 RETURNING id",
       [order.id, order.status, now, reason.slice(0, 200)],
     );
     if (!updated) throw new AppError("CANNOT_CANCEL", "The order changed while cancelling. Track it and try again.", 409);
     await q.query("INSERT INTO order_events (order_id, status, at) VALUES ($1, 'CANCELLED', $2)", [order.id, now]);
+    return null;
   });
+  if (tooLate) {
+    throw new AppError("CANNOT_CANCEL", `The order is ${tooLate.replace(/_/g, " ").toLowerCase()} and can no longer be cancelled.`, 409, { status: tooLate });
+  }
   orderEvents.emit("order", { userId: user.id, orderId, status: "CANCELLED" });
   return getOrder(db, user, orderId, now);
 }

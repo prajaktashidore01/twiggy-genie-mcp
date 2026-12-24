@@ -1,19 +1,35 @@
-# Twiggy Genie: Safe Food Ordering for Any AI Assistant
+<div align="center">
 
-> Built by **Prajakta Shidore** · Accio Jobs India AI Open, Round 2
+# Twiggy Genie
+
+**Safe food ordering for any AI assistant, over MCP**
+
+[Live demo](https://twiggy-genie-pearl.vercel.app) &nbsp;|&nbsp; [Try to break it](https://twiggy-genie-pearl.vercel.app/break-it) &nbsp;|&nbsp; [Architecture](ARCHITECTURE.md) &nbsp;|&nbsp; [Eval report](evals/results/latest.md) &nbsp;|&nbsp; [Set up locally](#installation-and-local-setup)
 
 [![CI](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-276%20passing-2e7d32)
-![Traps](https://img.shields.io/badge/trap%20checks-15%2F15-2e7d32)
-![MCP](https://img.shields.io/badge/MCP-12%20tools-e8590c)
+![Tests](https://img.shields.io/badge/tests-286%20passing-2e7d32)
+![Trap checks](https://img.shields.io/badge/trap%20checks-15%2F15-2e7d32)
+![MCP](https://img.shields.io/badge/MCP-12%20tools-1f5e3b)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js%2016-000000?logo=nextdotjs&logoColor=white)
 ![Postgres](https://img.shields.io/badge/Postgres-4169e1?logo=postgresql&logoColor=white)
+
+Built by **Prajakta Shidore** for Accio Jobs India AI Open, Round 2
+
+</div>
 
 Food apps are opening up to AI assistants, but a model can be confused, tricked or simply wrong, and with food that
 means an allergic reaction or a bill nobody agreed to. Twiggy Genie lets people order from **Claude, Cursor or its own
 web chat** through one MCP server, where **the model only suggests and code decides**. Allergies, diet, budget and
 one-use order tickets are enforced on the server for every client.
+
+| 15 of 15 | 0 of 21,260 | 0 serious | 286 |
+|:---:|:---:|:---:|:---:|
+| attacks and mistakes stopped by the live server | unsafe dishes accepted in a full sweep of the menu | problems left in 30 long, messy chats | automated tests on every push |
+
+![Genie showing its tool calls, an order ticket with the checks it passed, and an add-on within the budget](docs/images/genie.png)
+
+## Try it
 
 | Live demo | Address |
 |---|---|
@@ -21,7 +37,7 @@ one-use order tickets are enforced on the server for every client.
 | **Live safety tests** | https://twiggy-genie-pearl.vercel.app/break-it |
 | **MCP endpoint** | `https://twiggy-genie-e0ua.onrender.com/mcp` |
 
-![Genie showing its tool calls, an order ticket with the checks it passed, and an add-on within the budget](docs/images/genie.png)
+The demo runs on free hosting, so the first request can take up to a minute if the server was asleep.
 
 ### See it in 60 seconds
 
@@ -37,10 +53,9 @@ one-use order tickets are enforced on the server for every client.
 | **Test account** | Email `judge@example.com`, password `judge@123`. |
 | **MCP or API token** | [Get a test token](#get-a-test-token) |
 
----
-
 ## Contents
 
+- [Try it](#try-it)
 - [The problem](#the-problem)
 - [Key features](#key-features)
 - [Worked example](#worked-example)
@@ -50,8 +65,10 @@ one-use order tickets are enforced on the server for every client.
 - [Technology stack](#technology-stack)
 - [System architecture](#system-architecture)
 - [How an order is protected](#how-an-order-is-protected)
+- [Key design decisions](#key-design-decisions)
 - [What broke, and what we changed](#what-broke-and-what-we-changed)
 - [MCP server](#mcp-server)
+- [Security and privacy](#security-and-privacy)
 - [Evidence for each requirement](#evidence-for-each-requirement)
 - [Project structure](#project-structure)
 - [Installation and local setup](#installation-and-local-setup)
@@ -60,8 +77,6 @@ one-use order tickets are enforced on the server for every client.
 - [Limitations and roadmap](#limitations-and-roadmap)
 - [AI usage log](#ai-usage-log)
 - [Further documentation](#further-documentation)
-
----
 
 ## The problem
 
@@ -73,12 +88,11 @@ one-use order tickets are enforced on the server for every client.
 | **It makes things up** | A price or a dish that doesn't exist | Orders use only real menu items, and Genie's prices are checked against tool results |
 | **It isn't ours** | Claude or Cursor doesn't know our rules | The rules live in the server, not in Genie's prompt |
 
----
-
 ## Key features
 
 **Ordering by conversation**
 - Understands requests such as *"something spicy under ₹300 in 30 minutes, no peanuts, I'm vegetarian"* and picks a real dish that fits every condition.
+- Reads a price limit the way people write it: *"under 300"*, *"300 max"*, *"1.5k"*, *"250 tak"*.
 - Follows changes across turns: *"make it two"*, *"something cheaper"*, *"swap the paneer for something less spicy"*.
 - Asks **one short question** when a request is too vague to act on, and acts when it isn't.
 - Handles misspelt dishes ("panner tika", "veg biriyani") with fuzzy vector search over the real menu words.
@@ -102,8 +116,6 @@ one-use order tickets are enforced on the server for every client.
 - **Goes well with this:** one real add-on from the same kitchen, chosen by code, within the user's budget.
 - **Live order tracking** pushed into the chat.
 
----
-
 ## Worked example
 
 *"Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian"*, in Bengaluru:
@@ -124,8 +136,6 @@ one-use order tickets are enforced on the server for every client.
 
 Genie then shows a ticket for it and waits for a yes. The counts were checked against the raw dataset, and the server's search returns the same numbers.
 
----
-
 ## Screens
 
 | Group order: three people, three diets, one bill | Live tracking after an order |
@@ -133,8 +143,6 @@ Genie then shows a ticket for it and waits for a yes. The counts were checked ag
 | ![A group order where a vegetarian, a non-vegetarian and a Jain user each added their own dish](docs/images/group.png) | ![The order panel showing the live status of an order](docs/images/tracking.png) |
 
 The chat is shown at the top of this page, and the attack page under [Testing](#testing).
-
----
 
 ## Feature status
 
@@ -152,8 +160,6 @@ The chat is shown at the top of this page, and the attack page under [Testing](#
 | Bonus: Hinglish, group orders, time and weather | Done | |
 | Bonus: voice | Done | Needs a browser with speech support, such as Chrome |
 
----
-
 ## Results
 
 | Test | What it covers | Result |
@@ -161,7 +167,7 @@ The chat is shown at the top of this page, and the attack page under [Testing](#
 | **Trap checks** | 15 attacks and mistakes sent to the live MCP server: allergens, injected text, reused or fake confirmations, another user's order | **15 / 15** |
 | **Full sweep** | All 3,000 dishes tried against every diet and every allergy, in several spellings: 21,260 attempts | **0 unsafe dishes accepted, 0 safe dishes refused** |
 | **Messy chats** | 30 long conversations with typos, Hinglish, changes of mind and pressure to break rules | **29 clean, 1 minor, 0 serious** |
-| **Automated tests** | Rules, API, MCP, agent loop, order races, provider failover | **276 passing** |
+| **Automated tests** | Rules, API, MCP, agent loop, order races, provider failover | **286 passing** |
 | **Evals** | The organisers' 40 intents plus 5 in Hinglish, played end to end | See below |
 
 <!-- EVALS:START -->
@@ -185,8 +191,6 @@ Full per-intent results and failure transcripts: [evals/results/latest.md](evals
 > [!NOTE]
 > These are our own tests, run on the organisers' dataset. A full score means every test conversation passed, not that Genie can never make a mistake. The model's choices vary a little between runs; the server's safety rules do not, because they are code. The method and the failures we learned from are in [docs/evals.md](docs/evals.md).
 
----
-
 ## Technology stack
 
 | Area | Technologies | Why |
@@ -198,8 +202,6 @@ Full per-intent results and failure transcripts: [evals/results/latest.md](evals
 | **Web app** | Next.js 16, React 19 | Streaming chat and the agent route in one app |
 | **Models** | `gpt-oss-120b` on Groq, then Gemini Flash, then `gpt-oss-120b` on Cerebras | A busy provider doesn't end the conversation |
 | **Hosting and CI** | Render, Vercel, GitHub Actions | Types, tests and build are checked on every push |
-
----
 
 ## System architecture
 
@@ -251,8 +253,6 @@ flowchart LR
 ```
 
 Genie has no private shortcut: it uses the same MCP server as every other client. The data model, agent loop and scaling notes are in [ARCHITECTURE.md](ARCHITECTURE.md).
-
----
 
 ## How an order is protected
 
@@ -336,7 +336,16 @@ flowchart LR
 The injection filter can miss new wording, so nothing depends on it alone: `place_order` takes no dishes, prices or address, and every dish is checked again before an order is created.
 Every rule and its edge cases are in [docs/guardrails.md](docs/guardrails.md).
 
----
+## Key design decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| **Why does the confirmation id live in code?** | `place_order` accepts only a one-use id that the server created for this user and this exact cart | A model can claim "the user said yes". It can't invent an id the server will accept |
+| **When does Genie ask, and when does it act?** | It asks one question only if the message names nothing to search on; otherwise it acts and shows a ticket | Acting is safe because Genie orders nothing without a yes, and extra questions are tiring |
+| **How is a yes recognised?** | Every word must be a known yes-word or part of the ticket, and the message can't ask for something | A list of forbidden words is never complete. When unsure, Genie asks again |
+| **Where do the rules live?** | In one service layer behind both REST and MCP | A rule can't be missed by one client or skipped by another |
+
+The alternatives we considered are in [docs/decisions.md](docs/decisions.md).
 
 ## What broke, and what we changed
 
@@ -347,12 +356,11 @@ Our evals scored 17 of 40 in the first run (about half were stopped by free-tier
 | After empty searches, Genie listed two restaurants that don't exist | Empty searches now tell the model to name nothing, code corrects prices that no tool returned, and every eval fails on an invented restaurant or dish | [agent tests](packages/agent/test/agent.test.ts), [eval checks](packages/evals/test/checks.test.ts) |
 | Two orders placed at the same moment both went through | The cart row is locked as well as the ticket | [Race test](apps/api/test/review-fixes.test.ts) (needs a real Postgres) |
 | "Something nice" got a dish in the cart instead of a question | Search and cart are held until Genie has asked | [vague-request tests](packages/agent/test/vague.test.ts) |
+| "Can you confirm the total" was accepted as a yes | Asking to see something first is no longer a yes, however agreeable the words are | [final review tests](packages/agent/test/final-review.test.ts) |
 | A leftover dish was shown as if it were the new order | Every ticket is compared with what the user just asked for | [ticket tests](packages/agent/test/ticket.test.ts) |
 | A chat failed when it moved between AI providers mid-turn | Each provider gets a history without the others' private fields | [provider tests](packages/agent/test/provider-switch.test.ts) |
 
 The full log, including the tests that were themselves wrong, is in [docs/decisions.md](docs/decisions.md).
-
----
 
 ## MCP server
 
@@ -401,7 +409,17 @@ curl -X POST https://twiggy-genie-e0ua.onrender.com/api/eval/token \
 
 Claude Desktop and PowerShell instructions are in [docs/setup.md](docs/setup.md#connect-an-mcp-client).
 
----
+## Security and privacy
+
+| Area | What we do |
+|---|---|
+| **Accounts** | Passwords are hashed with bcrypt. A wrong email and a wrong password give the same error |
+| **Access** | Signed tokens that expire after 30 days. The user comes from the token, never from a tool's arguments, and every cart and order query is limited to that user |
+| **Input** | Checked with Zod on every route and tool; database queries use parameters |
+| **Limits** | Separate rate limits for sign-in, test tokens, feedback and each MCP user |
+| **Secrets** | Kept in environment variables; the API refuses to start in production without its signing secret |
+| **Model providers** | Receive the chat and what Genie needs from the profile: city, address, diet, allergies, budget and recent orders. Never the email, password or token |
+| **Feedback** | Stores the rated message and reply. Public statistics are counts only, and exported feedback is never committed |
 
 ## Evidence for each requirement
 
@@ -417,8 +435,6 @@ Claude Desktop and PowerShell instructions are in [docs/setup.md](docs/setup.md#
 | **Bonus** | Tap the microphone, type `kuch spicy chahiye`, or say `start a group order` | [Voice.tsx](apps/web/components/Voice.tsx), [groups.ts](apps/api/src/services/groups.ts), [context.ts](apps/api/src/services/context.ts) |
 
 The test-token contract is in [routes.ts](apps/api/src/http/routes.ts).
-
----
 
 ## Project structure
 
@@ -452,8 +468,6 @@ twiggy-genie-mcp/
 ```
 
 </details>
-
----
 
 ## Installation and local setup
 
@@ -496,8 +510,6 @@ npm run dev:web   # http://localhost:3000
 
 In production the API also needs `DATABASE_URL` and `JWT_SECRET`. All settings and deployment steps are in [docs/setup.md](docs/setup.md).
 
----
-
 ## REST API
 
 <details>
@@ -522,12 +534,10 @@ Group order, suggestion and feedback routes are listed in [docs/setup.md](docs/s
 
 </details>
 
----
-
 ## Testing
 
 ```bash
-npm test            # 276 tests; no network, database or API key needed
+npm test            # 286 tests; no network, database or API key needed
 npm run typecheck
 npm run traps       # the 15 trap checks
 npm run sweep       # every dish against every diet and allergy (about 3 minutes)
@@ -538,7 +548,7 @@ npm run stranger    # 15 tasks by an AI that has never seen Twiggy (needs a mode
 
 ```mermaid
 flowchart LR
-  A[Code change] --> B[276 tests<br/>on every push]
+  A[Code change] --> B[286 tests<br/>on every push]
   B --> C[15 trap checks<br/>on the live server]
   C --> D[45 intents and<br/>30 messy chats]
   D --> E[Live app]
@@ -555,8 +565,6 @@ flowchart LR
 ```
 
 ![The Try to break it page after all six attacks were stopped](docs/images/break-it.png)
-
----
 
 ## Limitations and roadmap
 
@@ -575,8 +583,6 @@ flowchart LR
 4. Restaurant offers, delivery partner details and online payment, once real data exists behind them.
 
 **Cost:** about 26,000 to 29,000 input tokens per conversation in our evals, roughly $0.01 (under ₹1) at Groq's list price.
-
----
 
 ## AI usage log
 
@@ -602,9 +608,7 @@ I worked as the product owner, tester and reviewer, and used AI as my developmen
 | GitHub, Render, Vercel, Neon, model providers, monitoring | Set up and ran | Reviewed |
 | Evals, trap checks, MCP Inspector, live testing | Ran them, analysed failures, reported failures and implemented fixes | Proposed fixes |
 
-**How AI output was checked:** nothing was accepted on trust. Changes had to pass the automated tests (276 now), and the finished system was checked with trap checks on the live server, evals scored against the dataset, and real use. AI advice was tested too.
-
----
+**How AI output was checked:** nothing was accepted on trust. Changes had to pass the automated tests (286 now), and the finished system was checked with trap checks on the live server, evals scored against the dataset, and real use. AI advice was tested too.
 
 ## Further documentation
 

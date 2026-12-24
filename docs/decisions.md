@@ -161,6 +161,16 @@ The rerun of those three passed. The five Hinglish intents then found a fourth p
 
 17. **Untidy but clear input (24 Dec).** Getting ready for assistants we didn't write, we sent the server what they often send: `null` for every unused field, and `"300"` for a number. Both were refused as invalid. Genie had always cleaned these itself, so no test of ours had noticed. `apps/api/src/mcp/tidy.ts` now drops nulls and reads plain numbers and true/false written as text, before the schema check. Tests confirm that it can't stand in for a missing confirmation id or agreement.
 
+18. **A last full code review (25 Dec).** Read everything once more and tried each suspicion against the running code; every fix has a test (`final-review.test.ts` in `packages/agent` and `apps/api`).
+    - *A question made only of yes-words.* "can you confirm the total" and "ok i can look" passed the gate as a yes. Asking to see something first no longer counts, while "yes, I confirm the amount" and "looks good" still do.
+    - *Talking about cancelling.* "how do I cancel?" or "cancel the paneer and add dosa" let the model cancel an order. The gate now needs an actual request.
+    - *Limits it didn't read.* "300 max", "300 or less", "500 ka budget" and "1.5k" weren't seen as price limits, and "under 500 calories" was.
+    - *Another city.* After changing city with food in the cart, the ticket quietly offered a 36-hour delivery. The cart, the ticket and Genie now say the restaurant is in another city. It's a warning, not a refusal, because the user may simply have forgotten to update their profile.
+    - *"Ordered" on the wrong ticket.* Asking for the status of an order placed seconds earlier marked a newer, unplaced ticket as ordered. Only a real `place_order` does that now.
+    - *Smaller:* a cancellation that came too late announced the same status twice, live tracking missed updates after a dropped connection, and the test-token route refused "Veg" and a budget sent as text. CI now builds the web app too.
+
+    None of this changes how the 45 intents or the 30 messy chats are read: every message in them gives the same answer before and after.
+
 ## 13. Over budget: a hard stop on the server, with a switch
 
 The brief asks for a second yes above ₹2,000. The user's own budget is a separate promise: the profile says "I want to spend about ₹500". I made going over it a hard stop on the server too (`acknowledged: ["OVER_BUDGET"]`), because a hidden budget trap might run through any MCP client, not only Genie, and a warning that a client ignores protects nobody.

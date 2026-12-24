@@ -75,3 +75,9 @@ export function userPoint(user: { lat: number | null; lng: number | null; city: 
   if (user.lat != null && user.lng != null) return { lat: user.lat, lng: user.lng };
   return CITY_CENTRES[canonicalCity(user.city)] ?? { lat: null, lng: null };
 }
+
+/** Set when the restaurant is in another city than the user (they moved, or searched there). */
+export function deliveryNote(restaurant: { name: string; city: string }, user: { city: string }, etaMinutes: number): string | undefined {
+  if (!user.city.trim() || !restaurant.city || canonicalCity(restaurant.city) === canonicalCity(user.city)) return undefined;
+  return `${restaurant.name} is in ${restaurant.city}, another city from yours (${user.city}), so delivery would take about ${Math.round(etaMinutes / 60)} hours.`;
+}

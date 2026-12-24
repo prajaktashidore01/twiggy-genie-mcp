@@ -179,6 +179,13 @@ export default function ChatPage() {
         setMessages((m) => [...m, { id: nextId++, role: "status", text: STATUS_WORDS[status], trace: [], done: true }]);
       }
     });
+    // After a dropped connection (a server restart, a sleeping laptop) the missed updates are
+    // gone, so read the order's current status again.
+    source.addEventListener("open", () => {
+      const current = orderRef.current;
+      if (!current || current.status === "DELIVERED" || current.status === "CANCELLED") return;
+      api<Order>(`/api/orders/${current.order_id}`).then(setOrder).catch(() => {});
+    });
     return () => source.close();
   }, [profile]);
 
@@ -267,7 +274,8 @@ export default function ChatPage() {
           case "order": {
             const placed = event.order as unknown as Order & { status: string };
             setOrder(placed);
-            if (placed.status === "PLACED") {
+            // Only a new order: tracking an earlier one must not mark this ticket "Ordered".
+            if (event.placed) {
               setCart((c) => (c ? { ...c, items: [], total: 0, restaurant: null, warnings: [] } : c));
               api<{ orders: PastOrder[] }>("/api/orders")
                 .then(({ orders }) => setPastOrders(orders))

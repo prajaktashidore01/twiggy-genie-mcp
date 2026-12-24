@@ -22,6 +22,8 @@ export interface Preview {
   needs_acknowledgement: string[];
   over_budget: boolean;
   budget: number;
+  /** Set when the restaurant is in another city than the user. */
+  delivery_note?: string;
   /** Checks the order passed (diet, allergies avoided, budget, rating), from the server. */
   checks?: string[];
 }
@@ -106,6 +108,7 @@ export function Ticket({ preview, placed, busy, onConfirm, onChange, onCheaper, 
           </span>
         </div>
       )}
+      {preview.delivery_note && <p className="warn">{preview.delivery_note}</p>}
       {highValue && <p className="warn">This order is above ₹2,000, so Genie will ask you to confirm the amount a second time.</p>}
       {preview.over_budget && <p className="warn">This is ₹{preview.total - preview.budget} above your budget of ₹{preview.budget}. Placing it means you agree to that.</p>}
       {placed ? (

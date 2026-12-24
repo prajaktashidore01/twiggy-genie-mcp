@@ -2,7 +2,7 @@
 // which is how place_order knows the cart is still exactly what the user previewed.
 import { config } from "../config.js";
 import type { Db, Queryable } from "../db/client.js";
-import { cartPrepMinutes, estimateEta, userPoint } from "../domain/eta.js";
+import { cartPrepMinutes, deliveryNote, estimateEta, userPoint } from "../domain/eta.js";
 import { checkDish, dishAllergens } from "../domain/guardrails.js";
 import { openState } from "../domain/hours.js";
 import { AppError, type Dish, type Restaurant, type User } from "../domain/types.js";
@@ -79,12 +79,13 @@ export async function viewCart(db: Queryable, user: User, now = new Date()): Pro
   const subtotal = items.reduce((sum, i) => sum + i.line_total, 0);
   const deliveryFee = config.deliveryFeeRupees;
   const total = subtotal + deliveryFee;
+  const eta = estimateEta(cartPrepMinutes(rows.map((r) => r.prep_minutes)), restaurant, userPoint(user));
   const open = openState(restaurant, now);
   if (!open.open) warnings.push(open.reason ?? "The restaurant is closed.");
+  const cityNote = deliveryNote(restaurant, user, eta.totalMinutes);
+  if (cityNote) warnings.push(cityNote);
   if (total > user.budget) warnings.push(`The total ₹${total} is above your budget of ₹${user.budget}.`);
   if (total > config.highValueRupees) warnings.push(`The total ₹${total} is above ₹${config.highValueRupees}, so the user must confirm it again.`);
-
-  const eta = estimateEta(cartPrepMinutes(rows.map((r) => r.prep_minutes)), restaurant, userPoint(user));
   return {
     restaurant: { restaurant_id: restaurant.id, name: restaurant.name, is_open: open.open, closed_reason: open.reason ?? null },
     items,
