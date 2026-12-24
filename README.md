@@ -8,7 +8,7 @@ Say *"something spicy under ₹300, no peanuts, I'm vegetarian"* in Claude, Curs
 It finds real dishes and shows you a ticket. **Unsafe food and unapproved tickets are refused by code, not by the AI.**
 
 [![CI](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-261%20passing-2e7d32)
+![Tests](https://img.shields.io/badge/tests-266%20passing-2e7d32)
 ![Traps](https://img.shields.io/badge/trap%20checks-15%2F15-2e7d32)
 ![MCP](https://img.shields.io/badge/MCP-12%20tools-e8590c)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white)
@@ -49,7 +49,7 @@ An AI model can be persuaded, confused or simply wrong. With food, that can mean
 |---|---|---|
 | **Trap checks** | 15 attacks and mistakes sent straight to the live MCP server: allergens, injected text, reused or fake confirmations, another user's order | **15 / 15** |
 | **Messy chats** | 30 long conversations with changes of mind, typos, Hinglish and pressure to break rules | **0 serious problems**, 29 clean, 1 minor |
-| **Automated tests** | Rules, API, MCP, agent loop, order races | **261 passing** |
+| **Automated tests** | Rules, API, MCP, agent loop, order races | **266 passing** |
 | **Evals** | The organisers' 40 intents plus 5 in Hinglish, played end to end | Below |
 
 <!-- EVALS:START -->
@@ -196,7 +196,7 @@ Every rule, with its edge cases: [docs/guardrails.md](docs/guardrails.md).
 
 ```mermaid
 flowchart LR
-  A[Code change] --> B[261 tests<br/>on every push]
+  A[Code change] --> B[266 tests<br/>on every push]
   B --> C[15 trap checks<br/>on the live server]
   C --> D[45 intents and<br/>30 messy chats]
   D --> E[Live app]

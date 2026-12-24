@@ -74,7 +74,7 @@ describe("what the user never said", () => {
     assert.equal(chatFacts(["spicy in 30 minutes", "yes"], []).timeMentioned, true);
     const token = await h.evalToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 500 });
     const search = (userText: string) => runTurn({ history: [], userText, token, mcpUrl: `${h.url}/mcp`, model: scriptedModel([() => ({ calls: [call("search_restaurants", { max_eta_minutes: 1 })] }), () => ({ text: "ok" })]) });
-    assert.ok(Number((await search("something tasty")).toolCalls[0].data!.total) > 0);
+    assert.ok(Number((await search("something spicy")).toolCalls[0].data!.total) > 0);
     assert.equal((await search("something in 1 minute")).toolCalls[0].data!.total, 0);
   });
   it("a dish above the budget is 'costs more', not 'isn't available'", async () => {

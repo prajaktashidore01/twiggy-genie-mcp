@@ -46,6 +46,8 @@ Genie asks exactly one question only when acting would mean guessing about somet
 
 Everything else has a sensible default, so it acts: quantity 1, the profile's city, diet and allergies, best match by constraints, then rating, then speed. Asking about defaults would make ordering slower without making it safer.
 
+The first rule is also code now. In an eval on 24 December, "something nice" got a dish in the cart instead of a question, though the prompt says to ask and the same intent had passed in earlier runs. A rule only in the prompt holds most of the time, not every time. So when a chat opens with words that name nothing to search on, the gate holds search and the cart (`ASK_FIRST`) until Genie has asked. Like the yes-check, it knows the filler words, so any other word ("spicy", "dosa", "300", "dinner") lets Genie act.
+
 The one thing it never decides alone is placing the order. That isn't left to the prompt: `packages/agent/src/gate.ts` only lets `place_order` through when the user's latest message is an explicit yes after the preview (two yeses above ₹2,000). Underneath, the server still demands the preview's confirmation id. So there are two independent locks, one in the agent and one in the API, and either one alone stops an unconfirmed order.
 
 ## 8. The agent framework: Vercel AI SDK, with the safety rules in our code

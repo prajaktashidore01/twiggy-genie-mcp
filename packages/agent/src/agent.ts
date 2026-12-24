@@ -3,7 +3,7 @@
 // confirmation gate, plugged in as the agent's tool-approval policy. The web app streams
 // the events to the browser, and the eval script runs the same agent.
 import { isStepCount, ToolLoopAgent, type LanguageModel, type ModelMessage } from "ai";
-import { CHECK_NOTE, gateApproval, lastPreview, messageText, statedLimit, toolOutputValue } from "./gate";
+import { CHECK_NOTE, gateApproval, lastPreview, messageText, statedLimit, toolOutputValue, mustAskFirst } from "./gate";
 import { systemPrompt, type Moment, type PastOrder, type Profile } from "./prompt";
 import { proseOnly, proseStream } from "./prose";
 import { peopleIn, ticketProblem, wronglyDenied, type TicketItem, type TicketProblem } from "./ticket";
@@ -148,7 +148,10 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
 
   const agent = new ToolLoopAgent({
     model,
-    instructions: systemPrompt(profile, orders, input.now, moment),
+    // Vague openings: told here, and enforced by the gate (ASK_FIRST) if the model acts anyway.
+    instructions:
+      systemPrompt(profile, orders, input.now, moment) +
+      (mustAskFirst(messages) ? "\n\nThis message names no dish, cuisine, taste, price or time. Ask your one short question now, without calling any tool." : ""),
     tools: twiggyTools(connection, (id, _name, r) => fullResults.set(id, r), facts),
     // The confirmation gate decides, in code, whether each tool call may run.
     toolApproval: gateApproval,

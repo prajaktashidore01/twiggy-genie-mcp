@@ -86,7 +86,7 @@ describe("runTurn", () => {
     // turn 1: a dish goes into the cart (like the Kadai Paneer left over in the live test)
     const turn1 = await runTurn({
       history: [],
-      userText: "something nice",
+      userText: "something nice for dinner",
       token,
       mcpUrl,
       model: scripted([

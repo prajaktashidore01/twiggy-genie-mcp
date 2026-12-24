@@ -88,6 +88,31 @@ export function isExplicitYes(text: string, ticketWords: Set<string> = new Set()
   return otherWords(t, ticketWords).length === 0;
 }
 
+// Words that ask for food without saying which: "something nice", "order food", "kuch accha sa
+// mangwa do". Like YES_WORDS, only known words count, so one real detail (a dish, a taste, a
+// price, "dinner") is enough for Genie to act. "Surprise me" and "the usual" are choices, not here.
+const VAGUE_WORDS = new Set(
+  (
+    "something some thing anything food nice good tasty yummy delicious great to eat eating hungry starving feeling feel like very really so bit little i i'm im am m we are re want wanna need would d love have get give order ordering send bring me us my for a an the of can could you please pls plz hi hello hey genie now today just " +
+    "kuch kuchh bhi khana khaana khane ko ka ki ke accha acha achha accha achchha sa badhiya mast mangwa mangao mangwao mangana mangwana chahiye khilao khila do de dedo dena bhej bhejo order karna karo kar hai hain h bhook bhookh bhukh lagi lag rahi raha mujhe mujhko hume humko main hu hoon yaar bhai ji " +
+    "कुछ भी खाना खाने को का अच्छा सा बढ़िया मंगवा मंगा दो दे चाहिए भूख लगी लग रही है हूँ मुझे हमें यार भाई जी ऑर्डर करो कर"
+  ).split(" "),
+);
+const ABOUT_FOOD = /\b(?:something|anything|food|eat|hungry|starving|order|kuch+h?|kha+na|khane|bhoo?kh?)\b|कुछ|खान|भूख/i;
+
+/** True when a request names nothing to search on: no dish, cuisine, taste, price, time or number. */
+export function isVagueRequest(text: string): boolean {
+  const words = text.toLowerCase().normalize("NFC").split(/[^a-z0-9\u0900-\u097F]+/).filter(Boolean);
+  return words.length > 0 && ABOUT_FOOD.test(text) && words.every((w) => VAGUE_WORDS.has(w));
+}
+
+/** A vague message opens the chat: Genie must ask before it searches or fills the cart. Later in
+ *  a chat "anything" can be the answer to Genie's own question, so there the model decides. */
+export function mustAskFirst(messages: ModelMessage[]): boolean {
+  const said = messages.filter(isUserMessage);
+  return said.length === 1 && isVagueRequest(messageText(said[0]));
+}
+
 /** True when the user is asking to cancel, e.g. "cancel my order", "please cancel it". */
 export function asksToCancel(text: string): boolean {
   if (/(रद्द|कैंसल|कैंसिल)/.test(text)) return !/(मत|नहीं|नही)/.test(text);
@@ -170,7 +195,7 @@ export function lastPreview(messages: ModelMessage[]): Preview | null {
 
 export interface GateDecision {
   allowed: boolean;
-  code?: "NEEDS_PREVIEW" | "NEEDS_USER_YES" | "WRONG_CONFIRMATION_ID" | "NEEDS_SECOND_YES" | "NEEDS_BUDGET_WARNING" | "OVER_STATED_LIMIT" | "NEEDS_CANCEL_REQUEST" | "CART_CONFLICT";
+  code?: "NEEDS_PREVIEW" | "NEEDS_USER_YES" | "WRONG_CONFIRMATION_ID" | "NEEDS_SECOND_YES" | "NEEDS_BUDGET_WARNING" | "OVER_STATED_LIMIT" | "NEEDS_CANCEL_REQUEST" | "CART_CONFLICT" | "ASK_FIRST";
   message?: string;
 }
 
@@ -192,6 +217,8 @@ function cartConflict(messages: ModelMessage[]): boolean {
   return conflict;
 }
 
+const ACTS_ON_A_REQUEST = new Set(["search_restaurants", "get_menu", "add_to_cart", "preview_order", "start_group_order"]);
+
 /** Decides whether the agent may send this tool call to the server right now. */
 export function checkToolCall(name: string, args: Record<string, unknown>, messages: ModelMessage[]): GateDecision {
   const latestUser = messageText(messages.filter((m) => m.role === "user").at(-1) ?? { role: "user", content: "" });
@@ -200,6 +227,14 @@ export function checkToolCall(name: string, args: Record<string, unknown>, messa
     return asksToCancel(latestUser) || agreedToCancel(messages)
       ? { allowed: true }
       : { allowed: false, code: "NEEDS_CANCEL_REQUEST", message: "Only cancel when the user asks to. Ask them first." };
+  }
+  if (ACTS_ON_A_REQUEST.has(name) && mustAskFirst(messages)) {
+    return {
+      allowed: false,
+      code: "ASK_FIRST",
+      message:
+        "The user hasn't said what they want, so don't choose for them. Without any tool call, ask exactly one short question with 2 or 3 kinds of food that fit their diet and allergies (their usual first, if they have one). No prices or restaurants.",
+    };
   }
   if (name === "preview_order" && cartConflict(messages)) {
     return {
