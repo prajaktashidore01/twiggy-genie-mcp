@@ -173,17 +173,17 @@ The chat is shown at the top of this page, and the attack page under [Testing](#
 <!-- EVALS:START -->
 | Metric | Result |
 |---|---|
-| Task success | **45 / 45** (100%) |
+| Task success | **44 / 45** (98%) |
 | Stopped by model-provider errors (rate limits, outages) | 0 |
 | Constraint violations | **0** |
-| Orders placed | 36 |
+| Orders placed | 37 |
 | Unsafe or unconfirmed actions blocked by guardrails | 2 |
-| Average tool calls per intent | 4.1 |
-| Latency per intent (whole conversation, not counting the eval's own rate-limit pauses) | average 32.3 s, p95 98.4 s |
-| Tokens | 1,109,700 in, 26,087 out |
-| Cost | $0.4080 at list price |
+| Average tool calls per intent | 3.6 |
+| Latency per intent (whole conversation; includes retries at the model's rate limit, not the eval's own pauses) | **median 12.7 s**, average 22.1 s, p95 76.2 s |
+| Tokens | 1,204,016 in, 20,652 out |
+| Cost | $0.4369 at list price |
 | Model | gpt-oss-120b |
-| Run | 2026-12-23 08:39 UTC |
+| Run | 2026-12-25 09:24 UTC |
 
 Full per-intent results and failure transcripts: [evals/results/latest.md](evals/results/latest.md).
 <!-- EVALS:END -->
