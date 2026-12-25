@@ -48,10 +48,27 @@ describe("a price limit the user set stays on every search", () => {
     assert.ok(prices(await search(chat, { max_price: 270 })).every((p) => p <= 270), "a lower limit is left alone");
   });
 
-  it("when nothing fits, the search stays empty, so there is nothing dearer to put on a ticket", async () => {
-    const result = await search(["something under 20", "you choose"], { max_price: null });
-    assert.deepEqual(prices(result), []);
-    assert.ok(result.note, "the server says what to relax");
+  it("when nothing fits, the search stays empty and the model is told the truth about it", async () => {
+    // The first version of this fix was silent: the model asked for ₹500, got ₹150's empty result,
+    // and told the user "there's no vegetarian dish under ₹500".
+    for (const args of [{ max_price: 500 }, {}]) {
+      const result = await search(["something under 20", "you choose"], args);
+      assert.deepEqual(prices(result), [], "nothing dearer to put on a ticket");
+      assert.match(result.note ?? "", /searched up to ₹20, within the limit the user set, and found nothing/);
+      assert.match(result.note ?? "", /cheapest dish they can have with these filters is .+, ₹\d+/);
+      assert.doesNotMatch(result.note ?? "", /₹500/);
+    }
+  });
+
+  it("the cheapest match is a real one, and a dish nobody sells is said to be missing", async () => {
+    const real = await search(["paneer under 20"], { query: "paneer", max_price: 20 });
+    const all = prices(await search(["paneer"], { query: "paneer", sort_by: "price" }));
+    assert.match(real.note ?? "", new RegExp(`cheapest match for "paneer" at any price is .+, ₹${Math.min(...all)}\\.`));
+    assert.match((await search(["sushi under 20"], { query: "sushi", max_price: 20 })).note ?? "", /"sushi" isn't on any menu here/);
+  });
+
+  it("when dishes do fit, a changed limit is mentioned", async () => {
+    assert.match((await search(["paneer under 300", "you choose"], { max_price: 900 })).note ?? "", /Only dishes up to ₹300 were searched/);
   });
 
   it("a yes to 'raise the limit?' lifts it, a yes to anything else doesn't", () => {

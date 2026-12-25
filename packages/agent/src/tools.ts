@@ -108,8 +108,16 @@ export function twiggyTools(connection: TwiggyConnection, onResult: (toolCallId:
           // permission to go over it, so a search that drops or raises the limit gets it back. If nothing fits, the
           // server's hints say what to relax, and Genie asks.
           const limit = def.name === "search_restaurants" ? (chat.limit ?? null) : null;
-          if (limit !== null && !(Number(clean.max_price) <= limit)) clean.max_price = limit;
+          const asked = clean.max_price;
+          const changed = limit !== null && !(Number(asked) <= limit);
+          if (changed) clean.max_price = limit;
           let result = await connection.call(def.name, clean);
+          // Say what was really searched. A model that asked for ₹500 and silently got ₹150 tells the
+          // user "nothing under ₹500", which is untrue, and keeps searching.
+          if (limit !== null && result.ok) {
+            const note = result.data.total === 0 ? await nothingWithin(connection, clean) : changed ? `Only dishes up to ₹${limit} were searched: that is the limit the user set.` : null;
+            if (note) result = { ok: true, data: { ...result.data, note: [note, result.data.note].filter(Boolean).join(" ") } };
+          }
           // Genie often searches within the profile budget by itself. If that finds nothing, the dish
           // may exist and just cost more: "not available" would be untrue, so look again without it.
           if (def.name === "search_restaurants" && result.ok && result.data.total === 0 && clean.max_price !== undefined && chat.moneyMentioned === false) {
@@ -133,6 +141,24 @@ export function twiggyTools(connection: TwiggyConnection, onResult: (toolCallId:
 }
 
 type Row = Record<string, unknown>;
+
+/** The facts for "nothing within your limit": what the cheapest real option costs. Name and price only, no id to add. */
+async function nothingWithin(connection: TwiggyConnection, searched: Row): Promise<string> {
+  const { max_price, query, ...rest } = searched;
+  const cheapest = async (args: Row) => {
+    const found = await connection.call("search_restaurants", { ...args, sort_by: "price" });
+    const dishes = ((found.data.results as Row[] | undefined) ?? []).flatMap((r) => (r.matching_dishes as Row[] | undefined) ?? []);
+    return dishes.sort((a, b) => Number(a.price) - Number(b.price))[0];
+  };
+  const same = query ? await cheapest({ ...rest, query }) : undefined;
+  const any = same ?? (await cheapest(rest));
+  const fact = same
+    ? `The cheapest match for "${query}" at any price is ${same.name}, ₹${same.price}.`
+    : any
+      ? `${query ? `"${query}" isn't on any menu here for this user. ` : ""}The cheapest dish they can have with these filters is ${any.name}, ₹${any.price}.`
+      : "Nothing fits these filters at any price.";
+  return `This searched up to ₹${max_price}, within the limit the user set, and found nothing. ${fact} Searching again within this limit won't help, so don't repeat it and never guess a dish id: tell the user this and ask if they want to raise the limit or change something. Don't call another price their limit.`;
+}
 
 /** Drops empty values and the fields the model never needs. */
 function prune(value: unknown): unknown {

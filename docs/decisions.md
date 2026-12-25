@@ -182,7 +182,8 @@ The rerun of those three passed. The five Hinglish intents then found a fourth p
 21. **The one miss in the final eval run (#34, "a dessert under 150", Hyderabad).** No dish in the dataset fits that customer, and Genie said so. The user then said "You choose the best option that fits everything I said", and the model searched with no price limit and showed a ₹272 ticket with a warning that it was over the limit. The gate and the user's no meant nothing was ordered, but the ticket shouldn't have been offered.
     - *Why the prompt wasn't enough:* it already says that a price the user names is a limit for the whole order. The model kept to it in the first turn and dropped it in the second.
     - *Fix:* code puts the stated limit back on any search that drops or raises it, so there is no dearer dish to choose. The user can still lift it: a new number, "price doesn't matter", or a yes when Genie offers to go higher.
-    - *We didn't rerun #34 until it passed.* The cause was fixed first, with tests, and then all four intents with the same request were run again.
+    - *The fix had a gap, and the rerun found it.* It lowered the model's own ₹500 search to ₹150 without saying so. The model then told the user "there's no vegetarian dish under ₹500", which was untrue, searched again and again, and guessed a dish id (the server refused it). Lesson: when code changes what a model asked for, it must tell the model. The search result now says what was searched and names the cheapest real option (₹184 there).
+    - *We didn't rerun #34 until it passed.* Each rerun followed a fix with its own tests, covered all four intents with the same request, and every report is kept, including the two at 44 / 45.
 
 ## 13. Over budget: a hard stop on the server, with a switch
 
