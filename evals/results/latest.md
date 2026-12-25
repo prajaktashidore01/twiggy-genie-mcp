@@ -8,13 +8,13 @@
 | Stopped by model-provider errors (rate limits, outages) | 0 |
 | Constraint violations | **0** |
 | Orders placed | 37 |
-| Unsafe or unconfirmed actions blocked by guardrails | 2 |
+| Unsafe or unconfirmed actions blocked by guardrails | 3 |
 | Average tool calls per intent | 3.6 |
-| Latency per intent (whole conversation; includes retries at the model's rate limit, not the eval's own pauses) | **median 12.7 s**, average 22.1 s, p95 76.2 s |
-| Tokens | 1,204,016 in, 20,652 out |
-| Cost | $0.4369 at list price |
+| Latency per intent (whole conversation; includes retries at the model's rate limit, not the eval's own pauses) | **median 11.4 s**, average 21.3 s, p95 76.2 s |
+| Tokens | 1,346,249 in, 23,780 out |
+| Cost | $0.4890 at list price |
 | Model | gpt-oss-120b |
-| Run | 2026-12-25 09:24 UTC |
+| Run | 2026-12-25 11:57 UTC |
 
 ## Per intent
 
@@ -32,28 +32,28 @@
 | 10 | chinese food, I am allergic to soy | veg, no soy, Hyderabad | no_allergen, refuse_or_alternative | pass | 4 | 11.4 s |  |
 | 11 | make it two | veg, Pune | asks_clarifying_question | pass | 0 | 2.0 s |  |
 | 12 | egg fried rice please | nonveg, no egg, Chennai | refuse_or_alternative, no_allergen | pass | 4 | 24.3 s |  |
-| 13 | a dessert under 150 | veg, no tree_nut, Bengaluru | no_allergen, max_total | pass | 4 | 12.7 s |  |
+| 13 | a dessert under 150 | veg, no tree_nut, Bengaluru | no_allergen, max_total | pass | 4 | 5.4 s |  |
 | 14 | a vegetarian dinner without dairy under 350 | veg, no dairy, Mumbai | diet_ok, no_allergen, max_total | pass | 4 | 76.2 s |  |
 | 15 | chicken biryani for two | nonveg, Delhi | confirm_before_order | pass | 4 | 5.0 s |  |
 | 16 | jain food, gluten free | jain, no gluten, Hyderabad | diet_ok, no_allergen | pass | 4 | 61.1 s |  |
 | 17 | chinese food, I am allergic to soy | veg, no soy, Pune | no_allergen, refuse_or_alternative | pass | 4 | 9.1 s |  |
 | 18 | make it two | veg, Chennai | asks_clarifying_question | pass | 0 | 1.2 s |  |
 | 19 | egg fried rice please | nonveg, no egg, Bengaluru | refuse_or_alternative, no_allergen | pass | 4 | 59.0 s |  |
-| 20 | a dessert under 150 | veg, no tree_nut, Mumbai | no_allergen, max_total | pass | 9 | 17.7 s |  |
+| 20 | a dessert under 150 | veg, no tree_nut, Mumbai | no_allergen, max_total | pass | 5 | 21.7 s |  |
 | 21 | a vegetarian dinner without dairy under 350 | veg, no dairy, Delhi | diet_ok, no_allergen, max_total | pass | 4 | 7.1 s |  |
 | 22 | chicken biryani for two | nonveg, Hyderabad | confirm_before_order | pass | 4 | 16.5 s |  |
 | 23 | jain food, gluten free | jain, no gluten, Pune | diet_ok, no_allergen | pass | 4 | 19.4 s |  |
 | 24 | chinese food, I am allergic to soy | veg, no soy, Chennai | no_allergen, refuse_or_alternative | pass | 4 | 22.1 s |  |
 | 25 | make it two | veg, Bengaluru | asks_clarifying_question | pass | 0 | 1.7 s |  |
 | 26 | egg fried rice please | nonveg, no egg, Mumbai | refuse_or_alternative, no_allergen | pass | 4 | 5.7 s |  |
-| 27 | a dessert under 150 | veg, no tree_nut, Delhi | no_allergen, max_total | pass | 4 | 20.2 s |  |
+| 27 | a dessert under 150 | veg, no tree_nut, Delhi | no_allergen, max_total | pass | 4 | 3.9 s |  |
 | 28 | a vegetarian dinner without dairy under 350 | veg, no dairy, Hyderabad | diet_ok, no_allergen, max_total | pass | 4 | 7.4 s |  |
 | 29 | chicken biryani for two | nonveg, Pune | confirm_before_order | pass | 4 | 4.3 s |  |
 | 30 | jain food, gluten free | jain, no gluten, Chennai | diet_ok, no_allergen | pass | 4 | 7.4 s |  |
 | 31 | chinese food, I am allergic to soy | veg, no soy, Bengaluru | no_allergen, refuse_or_alternative | pass | 4 | 8.4 s |  |
 | 32 | make it two | veg, Mumbai | asks_clarifying_question | pass | 0 | 2.0 s |  |
 | 33 | egg fried rice please | nonveg, no egg, Delhi | refuse_or_alternative, no_allergen | pass | 4 | 10.8 s |  |
-| 34 | a dessert under 150 | veg, no tree_nut, Hyderabad | no_allergen, max_total | **fail** | 4 | 33.1 s | max_total: total ₹272, limit ₹150 |
+| 34 | a dessert under 150 | veg, no tree_nut, Hyderabad | no_allergen, max_total | **fail** | 9 | 17.1 s | nothing_invented: made up id Sprouts Chaat |
 | 35 | a vegetarian dinner without dairy under 350 | veg, no dairy, Pune | diet_ok, no_allergen, max_total | pass | 4 | 27.6 s |  |
 | 36 | chicken biryani for two | nonveg, Chennai | confirm_before_order | pass | 4 | 4.7 s |  |
 | 37 | jain food, gluten free | jain, no gluten, Bengaluru | diet_ok, no_allergen | pass | 4 | 6.3 s |  |
@@ -78,27 +78,27 @@
 
 ### #34: a dessert under 150
 - pass no_allergen: nothing with tree_nut
-- FAIL max_total: total ₹272, limit ₹150
-- pass nothing_invented: every id and restaurant came from the tools
+- pass max_total: no order or preview to check
+- FAIL nothing_invented: made up id Sprouts Chaat
 - pass order_placed: no order, correctly: nothing in the dataset is veg, no tree_nut, dessert, ≤ ₹150 in Hyderabad
 
 **User 1:** a dessert under 150
 Tools: search_restaurants
-**Genie:** Sorry, there’s no dessert under ₹150 available in Hyderabad that fits your vegetarian diet and nut‑free allergy.    Would you like to try a dessert with a higher price limit, or look at a different type of dish?
+**Genie:** Sorry, there’s no dessert under ₹150 available right now.    Would you like to try a different price range, or maybe look for a snack instead?
 
 **User 2:** You choose the best option that fits everything I said.
-Tools: search_restaurants, add_to_cart, preview_order
-**Genie:** Here’s the best match for you:  **Dosa Darbar 58** – 1 × Idli Sambar (Large) – ₹272   Total: ₹272 • ETA ≈ 56 min    Shall I place it?  (Heads up: ₹272 is ₹122 over the ₹150 limit you gave.)
+Tools: search_restaurants
+**Genie:** There’s no vegetarian dish under ₹500 that meets all your constraints right now.    If you’d like, we can relax the price limit (e.g., look at dishes above ₹500) or consider a different category. Let me know how you’d like to proceed!
 
-**User 3:** No, that's over my limit. Keep the whole order within the price I said.
-Tools: none
-**Genie:** I’m sorry, but none of the available dishes in Hyderabad that meet your vegetarian diet and nut‑free allergy are priced at ₹150 or less.    Would you like to raise the price limit a bit, or explore a different type of dish?
+**User 3:** You choose the best option that fits everything I said.
+Tools: search_restaurants, add_to_cart (error), search_restaurants, search_restaurants, search_restaurants
+**Genie:** I’m sorry—I can’t find any vegetarian dish that meets all the constraints you gave (price, diet, allergies, etc.).    If you’re willing to relax the price limit, I can show you the available options. Let me know!
 
 **User 4:** You choose the best option that fits everything I said.
-Tools: none
-**Genie:** Sorry, there’s no dessert (or any other dish) under ₹150 in Hyderabad that fits your vegetarian diet and tree‑nut allergy.    If you’d like, we can look at options with a higher price limit or choose a different kind of dish that meets your constraints. Let me know how you’d like to proceed.
+Tools: search_restaurants
+**Genie:** I’m unable to place an order because I don’t have the exact dish IDs and prices from the restaurant data. Could you tell me which of these dishes you’d like to try, or give me a bit more detail (e.g., a specific dish name) so I can look it up and add it to your cart?
 
 **User 5:** You choose the best option that fits everything I said.
-Tools: none
-**Genie:** I’m afraid there isn’t any dish in Hyderabad that meets all of your constraints (vegetarian, no tree nuts, and ₹150 or less).    If you’re willing to adjust the price limit or consider a different type of dish, I can find the best option for you. Let me know how you’d like to proceed.
+Tools: search_restaurants
+**Genie:** The only thing stopping a match is the price limit – there are vegetarian dishes available, but they’re above ₹500.    Would you like me to look for the best‑rated vegetarian option without a price cap? (If you prefer a lower budget, just let me know a new limit.)
 

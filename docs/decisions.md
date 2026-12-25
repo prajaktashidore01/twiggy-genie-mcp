@@ -179,6 +179,11 @@ The rerun of those three passed. The five Hinglish intents then found a fourth p
 
 20. **Free quotas, read from the live logs (25 Dec).** The two failed turns had the same cause: Groq's daily tokens and all three Gemini quotas were used up by a day of testing, which left Cerebras, whose free plan allows 5 requests a minute, about one Genie reply. Genie retried after one second, which could never work. Now a retry that must fail is skipped. If every model is out, Genie goes back to the one that is free soonest and waits for it (up to 35 seconds). There can be a third backup, and the message says to wait a minute. A later test showed why the order matters: the first model needed 31 seconds, but the user was told to come back tomorrow, because the last model tried had a daily limit.
 
+21. **The one miss in the final eval run (#34, "a dessert under 150", Hyderabad).** No dish in the dataset fits that customer, and Genie said so. The user then said "You choose the best option that fits everything I said", and the model searched with no price limit and showed a ₹272 ticket with a warning that it was over the limit. The gate and the user's no meant nothing was ordered, but the ticket shouldn't have been offered.
+    - *Why the prompt wasn't enough:* it already says that a price the user names is a limit for the whole order. The model kept to it in the first turn and dropped it in the second.
+    - *Fix:* code puts the stated limit back on any search that drops or raises it, so there is no dearer dish to choose. The user can still lift it: a new number, "price doesn't matter", or a yes when Genie offers to go higher.
+    - *We didn't rerun #34 until it passed.* The cause was fixed first, with tests, and then all four intents with the same request were run again.
+
 ## 13. Over budget: a hard stop on the server, with a switch
 
 The brief asks for a second yes above ₹2,000. The user's own budget is a separate promise: the profile says "I want to spend about ₹500". I made going over it a hard stop on the server too (`acknowledged: ["OVER_BUDGET"]`), because a hidden budget trap might run through any MCP client, not only Genie, and a warning that a client ignores protects nobody.

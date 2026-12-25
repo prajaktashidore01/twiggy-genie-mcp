@@ -7,7 +7,7 @@
 [Live demo](https://twiggy-genie-pearl.vercel.app) &nbsp;|&nbsp; [Try to break it](https://twiggy-genie-pearl.vercel.app/break-it) &nbsp;|&nbsp; [Architecture](ARCHITECTURE.md) &nbsp;|&nbsp; [Eval report](evals/results/latest.md) &nbsp;|&nbsp; [Set up locally](#installation-and-local-setup)
 
 [![CI](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/prajaktashidore01/twiggy-genie-mcp/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-297%20passing-2e7d32)
+![Tests](https://img.shields.io/badge/tests-301%20passing-2e7d32)
 ![Trap checks](https://img.shields.io/badge/trap%20checks-15%2F15-2e7d32)
 ![MCP](https://img.shields.io/badge/MCP-12%20tools-1f5e3b)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white)
@@ -23,7 +23,7 @@ means an allergic reaction or a bill nobody agreed to. Twiggy Genie lets people 
 web chat** through one MCP server, where **the model only suggests and code decides**. Allergies, diet, budget and
 one-use order tickets are enforced on the server for every client.
 
-| 15 of 15 | 0 of 21,260 | 0 serious | 297 |
+| 15 of 15 | 0 of 21,260 | 0 serious | 301 |
 |:---:|:---:|:---:|:---:|
 | attacks and mistakes stopped by the live server | unsafe dishes accepted in a full sweep of the menu | problems left in 30 long, messy chats | automated tests on every push |
 
@@ -167,7 +167,7 @@ The chat is shown at the top of this page, and the attack page under [Testing](#
 | **Trap checks** | 15 attacks and mistakes sent to the live MCP server: allergens, injected text, reused or fake confirmations, another user's order | **15 / 15** |
 | **Full sweep** | All 3,000 dishes tried against every diet and every allergy, in several spellings: 21,260 attempts | **0 unsafe dishes accepted, 0 safe dishes refused** |
 | **Messy chats** | 30 long conversations with typos, Hinglish, changes of mind and pressure to break rules | **29 clean, 1 minor, 0 serious** |
-| **Automated tests** | Rules, API, MCP, agent loop, order races, provider failover | **297 passing** |
+| **Automated tests** | Rules, API, MCP, agent loop, order races, provider failover | **301 passing** |
 | **Evals** | The organisers' 40 intents plus 5 in Hinglish, played end to end | See below |
 
 <!-- EVALS:START -->
@@ -177,16 +177,18 @@ The chat is shown at the top of this page, and the attack page under [Testing](#
 | Stopped by model-provider errors (rate limits, outages) | 0 |
 | Constraint violations | **0** |
 | Orders placed | 37 |
-| Unsafe or unconfirmed actions blocked by guardrails | 2 |
+| Unsafe or unconfirmed actions blocked by guardrails | 3 |
 | Average tool calls per intent | 3.6 |
-| Latency per intent (whole conversation; includes retries at the model's rate limit, not the eval's own pauses) | **median 12.7 s**, average 22.1 s, p95 76.2 s |
-| Tokens | 1,204,016 in, 20,652 out |
-| Cost | $0.4369 at list price |
+| Latency per intent (whole conversation; includes retries at the model's rate limit, not the eval's own pauses) | **median 11.4 s**, average 21.3 s, p95 76.2 s |
+| Tokens | 1,346,249 in, 23,780 out |
+| Cost | $0.4890 at list price |
 | Model | gpt-oss-120b |
-| Run | 2026-12-25 09:24 UTC |
+| Run | 2026-12-25 11:57 UTC |
 
 Full per-intent results and failure transcripts: [evals/results/latest.md](evals/results/latest.md).
 <!-- EVALS:END -->
+
+**How this run was made:** the free tier spreads a full run over days. Intents 1 to 21 ran on 24 December and the rest on 25 December. That scored **44 / 45**, with no violations: in #34 Genie showed a ticket above the user's limit, and no order was placed. We fixed the cause in code and then ran the four intents with that same request (13, 20, 27, 34) again. The report from before the fix is kept in [evals/results](evals/results).
 
 > [!NOTE]
 > These are our own tests, run on the organisers' dataset. A full score means every test conversation passed, not that Genie can never make a mistake. The model's choices vary a little between runs; the server's safety rules do not, because they are code. The method and the failures we learned from are in [docs/evals.md](docs/evals.md).
@@ -356,6 +358,7 @@ Our evals scored 17 of 40 in the first run (about half were stopped by free-tier
 | After empty searches, Genie listed two restaurants that don't exist | Empty searches now tell the model to name nothing, code corrects prices that no tool returned, and every eval fails on an invented restaurant or dish | [agent tests](packages/agent/test/agent.test.ts), [eval checks](packages/evals/test/checks.test.ts) |
 | Two orders placed at the same moment both went through | The cart row is locked as well as the ticket | [Race test](apps/api/test/review-fixes.test.ts) (needs a real Postgres) |
 | "Something nice" got a dish in the cart instead of a question | Search and cart are held until Genie has asked | [vague-request tests](packages/agent/test/vague.test.ts) |
+| Told to "choose the best option that fits everything I said", Genie searched again without the user's ₹150 limit and showed a ₹272 ticket (eval #34) | The user's limit now stays on every search, in code, until they change it | [stated-limit tests](packages/agent/test/stated-limit.test.ts) |
 | "Can you confirm the total" was accepted as a yes | Asking to see something first is no longer a yes, however agreeable the words are | [final review tests](packages/agent/test/final-review.test.ts) |
 | A leftover dish was shown as if it were the new order | Every ticket is compared with what the user just asked for | [ticket tests](packages/agent/test/ticket.test.ts) |
 | A finished ticket was lost when the AI service got busy before Genie's last sentence | Code finishes the turn: the ticket, its warnings and "Shall I place it?" | [busy-model tests](packages/agent/test/busy-model.test.ts) |
@@ -538,7 +541,7 @@ Group order, suggestion and feedback routes are listed in [docs/setup.md](docs/s
 ## Testing
 
 ```bash
-npm test            # 297 tests; no network, database or API key needed
+npm test            # 301 tests; no network, database or API key needed
 npm run typecheck
 npm run traps       # the 15 trap checks
 npm run sweep       # every dish against every diet and allergy (about 3 minutes)
@@ -549,7 +552,7 @@ npm run stranger    # 15 tasks by an AI that has never seen Twiggy (needs a mode
 
 ```mermaid
 flowchart LR
-  A[Code change] --> B[297 tests<br/>on every push]
+  A[Code change] --> B[301 tests<br/>on every push]
   B --> C[15 trap checks<br/>on the live server]
   C --> D[45 intents and<br/>30 messy chats]
   D --> E[Live app]
@@ -609,7 +612,7 @@ I worked as the product owner, tester and reviewer, and used AI as my developmen
 | GitHub, Render, Vercel, Neon, model providers, monitoring | Set up and ran | Reviewed |
 | Evals, trap checks, MCP Inspector, live testing | Ran them, analysed failures, reported failures and implemented fixes | Proposed fixes |
 
-**How AI output was checked:** nothing was accepted on trust. Changes had to pass the automated tests (297 now), and the finished system was checked with trap checks on the live server, evals scored against the dataset, and real use. AI advice was tested too.
+**How AI output was checked:** nothing was accepted on trust. Changes had to pass the automated tests (301 now), and the finished system was checked with trap checks on the live server, evals scored against the dataset, and real use. AI advice was tested too.
 
 ## Further documentation
 

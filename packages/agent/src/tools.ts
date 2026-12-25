@@ -67,11 +67,13 @@ export async function connectTwiggy(mcpUrl: string, token: string): Promise<Twig
   };
 }
 
-/** What the user has said, read in code, for the two rules in execute() below. */
+/** What the user has said, read in code, for the rules in execute() below. */
 export interface ChatFacts {
   timeMentioned?: boolean;
   moneyMentioned?: boolean;
   rejectedCart?: boolean;
+  /** The price limit the user has set for this order, if any ("under 150"). */
+  limit?: number | null;
 }
 
 const TIME = /\b(min|mins|minute|minutes|hour|hours|hr|quick|quickly|fast|fastest|asap|soon|urgent|jaldi|turant|ghante|time)\b|मिनट|जल्दी|घंटे/i;
@@ -102,6 +104,11 @@ export function twiggyTools(connection: TwiggyConnection, onResult: (toolCallId:
           const clean = Object.fromEntries(Object.entries((args ?? {}) as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined));
           // A delivery-time limit the user never mentioned hides food for no reason: drop it.
           if (def.name === "search_restaurants" && chat.timeMentioned === false) delete clean.max_eta_minutes;
+          // The user's own price limit stays on every search until they change it. "You choose" isn't
+          // permission to go over it, so a search that drops or raises the limit gets it back. If nothing fits, the
+          // server's hints say what to relax, and Genie asks.
+          const limit = def.name === "search_restaurants" ? (chat.limit ?? null) : null;
+          if (limit !== null && !(Number(clean.max_price) <= limit)) clean.max_price = limit;
           let result = await connection.call(def.name, clean);
           // Genie often searches within the profile budget by itself. If that finds nothing, the dish
           // may exist and just cost more: "not available" would be untrue, so look again without it.

@@ -3,7 +3,7 @@
 // confirmation gate, plugged in as the agent's tool-approval policy. The web app streams
 // the events to the browser, and the eval script runs the same agent.
 import { isStepCount, ToolLoopAgent, type LanguageModel, type ModelMessage } from "ai";
-import { CHECK_NOTE, gateApproval, lastPreview, messageText, statedLimit, toolOutputValue, mustAskFirst } from "./gate";
+import { CHECK_NOTE, gateApproval, lastPreview, messageText, searchLimit, statedLimit, toolOutputValue, mustAskFirst } from "./gate";
 import { systemPrompt, type Moment, type PastOrder, type Profile } from "./prompt";
 import { proseOnly, proseStream } from "./prose";
 import { peopleIn, ticketProblem, wronglyDenied, type TicketItem, type TicketProblem } from "./ticket";
@@ -149,7 +149,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
 
   const said = messages.map((m, i) => ({ i, m })).filter(({ m }) => m.role === "user" && !messageText(m).startsWith(CHECK_NOTE));
   const ticketAt = lastPreview(messages)?.messageIndex ?? -1;
-  const facts = chatFacts(said.map(({ m }) => messageText(m)), said.filter(({ i }) => i > ticketAt).map(({ m }) => messageText(m)));
+  const facts = { ...chatFacts(said.map(({ m }) => messageText(m)), said.filter(({ i }) => i > ticketAt).map(({ m }) => messageText(m))), limit: searchLimit(messages) };
 
   const agent = new ToolLoopAgent({
     model,

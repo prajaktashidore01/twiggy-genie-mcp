@@ -171,6 +171,29 @@ const LIMIT_AFTER = new RegExp(
   `(?:₹|rs\\.?\\s*)?\\b${AMOUNT}\\s*(?:rs\\.?|rupees?|rupaye|rupay|₹)?\\s*(?:tak\\b|ke andar|ke under|se kam|ke niche|ke neeche|max(?:imum)?\\b|or (?:less|under|below)\\b|(?:ka |ki )?budget\\b|तक|के अंदर|से कम)`,
   "i",
 );
+/** The user takes their limit back: "price doesn't matter", "raise the limit", "thoda zyada chalega". */
+const NO_LIMIT = new RegExp(
+  [
+    "\\b(?:price|budget|cost|money|paisa|paise) (?:(?:doesn'?t|does not|don'?t) matter|is(?:n'?t| not| no) (?:an? )?(?:issue|problem))",
+    "\\b(?:forget|ignore|remove|drop|raise|increase) (?:the |my |any )?(?:price |budget )?(?:limit|budget)\\b",
+    "\\bno (?:price |budget )?limit\\b",
+    "\\b(?:any|koi bhi|higher) price\\b",
+    "\\b(?:go|going|spend|pay) (?:a (?:bit|little) )?(?:higher|more|over it|over the limit|over my limit)\\b",
+    "\\b(?:zyada|jyada) (?:chalega|bhi chalega|ho to chalega)\\b",
+  ].join("|"),
+  "i",
+);
+/** Genie offered to go above the limit ("Would you like to raise the price limit a bit?"). */
+const OFFERS_MORE = /\b(?:raise|increase|higher|above|over|beyond|more than)\b[^.!\n]*\b(?:price|limit|budget)\b[^.!\n]*\?|\b(?:price|limit|budget)\b[^.!\n]*\b(?:higher|raise|increase|adjust|a bit more)\b[^.!\n]*\?/i;
+
+/** The limit to search within: the stated one, unless the user just said yes to going above it. */
+export function searchLimit(messages: ModelMessage[]): number | null {
+  const last = messages.at(-1);
+  const before = messages.slice(0, -1).filter((m) => m.role === "assistant").at(-1);
+  if (last?.role === "user" && before && isExplicitYes(messageText(last)) && OFFERS_MORE.test(messageText(before))) return null;
+  return statedLimit(messages);
+}
+
 const toRupees = (amount: string) => (/k$/i.test(amount) ? Math.round(parseFloat(amount) * 1000) : Number(amount.replace(/,/g, "")));
 
 /** Notes Genie's own checks add to the history; they have the user role but aren't the user's words. */
@@ -195,6 +218,7 @@ export function statedLimit(messages: ModelMessage[]): number | null {
     if (newRequest && placedAnOrder(messages[i])) return null;
     if (!isUserMessage(messages[i])) continue;
     const text = messageText(messages[i]);
+    if (NO_LIMIT.test(text)) return null;
     const match = text.match(LIMIT_BEFORE) ?? text.match(LIMIT_AFTER);
     if (match) return toRupees(match[1]);
     if (!isExplicitYes(text)) newRequest = true;
