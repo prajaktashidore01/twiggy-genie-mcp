@@ -39,6 +39,17 @@ const ALLERGEN_SYNONYMS: Record<string, Allergen[]> = {
   seafood: ["fish", "shellfish"], "sea food": ["fish", "shellfish"],
   "peanut butter": ["peanut"], "dry fruit": ["tree_nut"], kaju: ["tree_nut"], badam: ["tree_nut"], pista: ["tree_nut"],
   paneer: ["dairy"], cheese: ["dairy"], butter: ["dairy"], curd: ["dairy"],
+  // Hindi names, in the common spellings and in Devanagari.
+  moongfali: ["peanut"], moongphali: ["peanut"], mungfali: ["peanut"], mungphali: ["peanut"], singdana: ["peanut"], "मूंगफली": ["peanut"],
+  akhrot: ["tree_nut"], "काजू": ["tree_nut"], "बादाम": ["tree_nut"], "अखरोट": ["tree_nut"], "पिस्ता": ["tree_nut"],
+  doodh: ["dairy"], dudh: ["dairy"], dahi: ["dairy"], makhan: ["dairy"], malai: ["dairy"], ghee: ["dairy"], cream: ["dairy"], "दूध": ["dairy"], "दही": ["dairy"], "पनीर": ["dairy"],
+  gehun: ["gluten"], gehu: ["gluten"], maida: ["gluten"], atta: ["gluten"], "गेहूं": ["gluten"], "गेहूँ": ["gluten"], "मैदा": ["gluten"],
+  anda: ["egg"], ande: ["egg"], "अंडा": ["egg"], "अंडे": ["egg"],
+  tofu: ["soy"], "सोया": ["soy"],
+  machli: ["fish"], machhli: ["fish"], "मछली": ["fish"],
+  jhinga: ["shellfish"], lobster: ["shellfish"], squid: ["shellfish"], "झींगा": ["shellfish"],
+  "तिल": ["sesame"],
+  sarson: ["mustard"], "सरसों": ["mustard"],
 };
 
 // Ways to say "no allergies", which must not become an allergen called "none".

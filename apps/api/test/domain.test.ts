@@ -20,6 +20,9 @@ describe("allergen names", () => {
     assert.deepEqual(normalizeAllergens(["Peanuts", " groundnut", "MILK"]), ["dairy", "peanut"]);
     assert.deepEqual(normalizeAllergens(["nuts"]), ["peanut", "tree_nut"]);
     assert.deepEqual(normalizeAllergens(["Tree Nuts", "wheat"]), ["gluten", "tree_nut"]);
+    // Hindi names too: "moongfali" used to be kept as an unknown word, which no dish matched.
+    for (const word of ["moongfali", "Mungphali", "moongfali allergy", "मूंगफली"]) assert.deepEqual(normalizeAllergens([word]), ["peanut"], word);
+    assert.deepEqual(normalizeAllergens(["doodh", "अंडा", "jhinga", "gehun", "akhrot"]), ["dairy", "egg", "gluten", "shellfish", "tree_nut"]);
   });
 
   it("finds allergens from ingredient words in the name", () => {
